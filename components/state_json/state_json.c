@@ -1,9 +1,37 @@
 #include "state_json.h"
 #include <time.h>
+#include <string.h>
 #include "esp_timer.h"
 #include "water_logic.h"
+#include "history.h"
 
 static void add_u64(cJSON *o, const char *k, uint64_t v) { cJSON_AddNumberToObject(o, k, (double)v); }
+
+static double pct1(uint64_t part, uint64_t total)
+{
+    return total ? (double)((int64_t)(1000.0 * (double)part / (double)total + 0.5)) / 10.0 : 0;
+}
+
+/* {"wh":..,"hc_wh":..,"hp_wh":..,"hc_pct":..,"hp_pct":..[,"tempo_wh":[b,w,r],"tempo_pct":[..]]} */
+static void add_period(cJSON *o, const char *name, const hist_totals_t *t, int tariff)
+{
+    cJSON *p = cJSON_AddObjectToObject(o, name);
+    add_u64(p, "wh", t->wh);
+    if (tariff == 1) return;                         /* Base: no split */
+    add_u64(p, "hc_wh", t->wh_offpeak);
+    add_u64(p, "hp_wh", t->wh - t->wh_offpeak);
+    cJSON_AddNumberToObject(p, "hc_pct", pct1(t->wh_offpeak, t->wh));
+    cJSON_AddNumberToObject(p, "hp_pct", t->wh ? 100.0 - pct1(t->wh_offpeak, t->wh) : 0);
+    if (tariff == 4) {
+        cJSON *a = cJSON_AddArrayToObject(p, "tempo_wh");
+        cJSON *b = cJSON_AddArrayToObject(p, "tempo_pct");
+        uint64_t sum = t->tempo_wh[0] + t->tempo_wh[1] + t->tempo_wh[2];
+        for (int c = 0; c < 3; c++) {
+            cJSON_AddItemToArray(a, cJSON_CreateNumber((double)t->tempo_wh[c]));
+            cJSON_AddItemToArray(b, cJSON_CreateNumber(pct1(t->tempo_wh[c], sum)));
+        }
+    }
+}
 
 cJSON *state_json_linky(const meter_state_t *st, const hist_totals_t *today,
                         const hist_totals_t *month, const hist_totals_t *year)
@@ -15,6 +43,20 @@ cJSON *state_json_linky(const meter_state_t *st, const hist_totals_t *today,
     cJSON_AddStringToObject(o, "adco", t->adco);
     cJSON_AddStringToObject(o, "optarif", t->optarif);
     cJSON_AddStringToObject(o, "ptec", t->ptec);
+    static const char *const contrats[] = {"inconnu", "base", "hchp", "ejp", "tempo"};
+    int tariff = meter_tic_tariff(t);
+    cJSON_AddStringToObject(o, "contrat", contrats[tariff]);
+    /* simple period name: HC / HP / Base / HN / PM, and the Tempo colour */
+    const char *periode = strncmp(t->ptec, "TH", 2) == 0 ? "Base"
+                        : strncmp(t->ptec, "HC", 2) == 0 ? "HC"
+                        : strncmp(t->ptec, "HP", 2) == 0 ? "HP"
+                        : strncmp(t->ptec, "HN", 2) == 0 ? "HN"
+                        : strncmp(t->ptec, "PM", 2) == 0 ? "PM" : "";
+    if (periode[0]) cJSON_AddStringToObject(o, "periode", periode);
+    if (tariff == 4 && strlen(t->ptec) >= 4 && t->ptec[2] == 'J') {
+        const char c = t->ptec[3];
+        cJSON_AddStringToObject(o, "couleur", c == 'B' ? "bleu" : c == 'W' ? "blanc" : c == 'R' ? "rouge" : "?");
+    }
     if (t->demain[0]) cJSON_AddStringToObject(o, "demain", t->demain);
     cJSON_AddNumberToObject(o, "isousc", t->isousc);
     cJSON_AddNumberToObject(o, "papp", t->papp);
@@ -45,9 +87,9 @@ cJSON *state_json_linky(const meter_state_t *st, const hist_totals_t *today,
     int cur = tic_current_index(t);
     if (cur >= 0) cJSON_AddStringToObject(o, "index_courant", tic_index_labels[cur]);
     add_u64(o, "total_wh", tic_total_wh(t));
-    if (today) { add_u64(o, "today_wh", today->wh); add_u64(o, "today_wh_hc", today->wh_offpeak); }
-    if (month) { add_u64(o, "month_wh", month->wh); add_u64(o, "month_wh_hc", month->wh_offpeak); }
-    if (year) { add_u64(o, "year_wh", year->wh); add_u64(o, "year_wh_hc", year->wh_offpeak); }
+    if (today) add_period(o, "today", today, tariff);
+    if (month) add_period(o, "month", month, tariff);
+    if (year) add_period(o, "year", year, tariff);
     return o;
 }
 
@@ -80,6 +122,7 @@ cJSON *state_json_alarms(const meter_state_t *st)
     if (st->leak & LEAK_ABSENCE) cJSON_AddItemToArray(r, cJSON_CreateString("absence"));
     cJSON_AddBoolToObject(o, "tamper", st->tamper);
     cJSON_AddBoolToObject(o, "tic_lost", st->tic_lost);
+    cJSON_AddNumberToObject(o, "anomalies", history_anomalies(NULL, 0));   /* aberrant values awaiting review */
     return o;
 }
 

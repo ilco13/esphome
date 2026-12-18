@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Réglages – Linky &amp; eau</title>
+<title>Réglages – ESPhome</title>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -15,122 +15,212 @@
 <main>
 
 <!-- login -->
-<form id="f_login" class="card hidden" style="max-width:420px">
+<form id="f_login" class="card hidden" style="max-width:420px;margin:40px auto">
   <h2 style="margin-top:0">Connexion</h2>
   <div class="row"><label for="pw">Mot de passe administrateur</label>
     <input id="pw" type="password" autocomplete="current-password" required></div>
   <button class="btn primary">Se connecter</button><span class="msg" id="m_login"></span>
 </form>
 
-<!-- password -->
-<form id="f_pass" class="hidden">
-  <fieldset><legend>Mot de passe administrateur</legend>
-    <p id="must_change" class="hidden"><b>Premier démarrage : choisissez un nouveau mot de passe avant de continuer.</b></p>
-    <div class="row"><label>Mot de passe actuel</label><input id="pw_old" type="password" autocomplete="current-password" required></div>
-    <div class="row"><label>Nouveau mot de passe</label><input id="pw_new" type="password" autocomplete="new-password" minlength="8" maxlength="64" required>
-      <small>8 caractères minimum</small></div>
-    <div class="row"><label>Confirmation</label><input id="pw_new2" type="password" autocomplete="new-password" required></div>
-    <button class="btn primary">Changer le mot de passe</button><span class="msg" id="m_pass"></span>
-  </fieldset>
+<!-- password (moved into the Maintenance tab once logged in) -->
+<form id="f_pass" class="card hidden">
+  <h3>Mot de passe administrateur</h3>
+  <p id="must_change" class="hidden"><b>Premier démarrage : choisissez un nouveau mot de passe avant de continuer.</b></p>
+  <div class="row"><label>Mot de passe actuel</label><input id="pw_old" type="password" autocomplete="current-password" required></div>
+  <div class="row"><label>Nouveau mot de passe <span class="tip" tabindex="0" data-tip="8 caractères minimum. Il protège les réglages, la correction d'index et la mise à jour du firmware.">i</span></label>
+    <input id="pw_new" type="password" autocomplete="new-password" minlength="8" maxlength="64" required></div>
+  <div class="row"><label>Confirmation</label><input id="pw_new2" type="password" autocomplete="new-password" required></div>
+  <button class="btn primary">Changer le mot de passe</button><span class="msg" id="m_pass"></span>
 </form>
 
 <div id="admin" class="hidden">
+  <nav class="atabs" id="atabs">
+    <button data-tab="apercu">Vue d'ensemble</button>
+    <button data-tab="eau">Eau <span class="badge hidden" id="bd_eau"></span></button>
+    <button data-tab="linky">Linky <span class="badge hidden" id="bd_linky"></span></button>
+    <button data-tab="donnees">Données <span class="badge hidden" id="bd_donnees"></span></button>
+    <button data-tab="reseau">Réseau &amp; MQTT</button>
+    <button data-tab="maint">Maintenance</button>
+  </nav>
 
-  <fieldset><legend>Compteur d'eau – index</legend>
-    <p>Index actuel : <b id="w_index">–</b> m³ · <span id="w_info"></span></p>
-    <form id="f_index">
-      <div class="row"><label for="new_index">Nouvel index (lu sur le compteur)</label>
-        <input id="new_index" type="number" step="0.001" min="0" placeholder="ex. 1234.567" required>
-        <small>En m³, 3 décimales (1 décimale = 100 L). Les chiffres noirs sont les m³, les rouges les litres.</small></div>
-      <button class="btn primary">Corriger l'index</button><span class="msg" id="m_index"></span>
+  <!-- ============================================================ overview -->
+  <section class="tab" data-tab="apercu">
+    <div class="grid status" id="status"></div>
+    <h3>Ressources</h3>
+    <div class="gauges" id="gauges"></div>
+    <div class="card">
+      <h3 style="margin-top:0">Utilisation des cœurs
+        <span class="tip" tabindex="0" data-tip="Le cœur 1 est réservé au comptage (Linky et eau) : il doit rester presque inactif pour ne rien rater. Le cœur 0 gère le réseau, l'interface, MQTT et le stockage.">i</span></h3>
+      <div class="chart-title" id="t_cpu"></div>
+      <div class="chart" id="c_cpu" style="height:190px"></div>
+      <details><summary>Détail par tâche</summary>
+        <table id="tasks"></table>
+      </details>
+    </div>
+  </section>
+
+  <!-- ============================================================ water -->
+  <section class="tab" data-tab="eau">
+    <div class="cols">
+      <div class="card">
+        <h3>Index du compteur</h3>
+        <div class="big water"><span id="w_index">–</span><span class="unit">m³</span></div>
+        <p class="sub" id="w_info"></p>
+        <form id="f_index">
+          <div class="row"><label for="new_index">Nouvel index <span class="tip" tabindex="0" data-tip="Recopiez l'index affiché sur le compteur, en m³ avec 3 décimales : les chiffres noirs sont les m³, les rouges les litres. Une correction de plus de 10 m³ demande une confirmation (erreur de virgule ?).">i</span></label>
+            <input id="new_index" type="number" step="0.001" min="0" placeholder="ex. 1234.567" required></div>
+          <p class="sub" id="idx_preview"></p>
+          <button class="btn primary">Corriger l'index</button><span class="msg" id="m_index"></span>
+        </form>
+        <details><summary>Historique des corrections</summary>
+          <table id="w_log"></table>
+        </details>
+      </div>
+      <div class="card">
+        <h3>Alarme fuite</h3>
+        <p id="leak_state">–</p>
+        <button class="btn" id="b_ack">Acquitter l'alarme</button><span class="msg" id="m_ack"></span>
+      </div>
+    </div>
+
+    <form class="cfg card">
+      <h3>Détection de fuite</h3>
+      <div class="row"><label>Mode absence <span class="tip" tabindex="0" data-tip="À activer quand vous partez : la moindre consommation déclenche l'alarme.">i</span></label>
+        <input type="checkbox" name="absence_mode"></div>
+      <div class="row"><label>Débit continu <span class="tip" tabindex="0" data-tip="Alarme si l'eau coule sans interruption plus longtemps que cette durée (chasse d'eau qui fuit, robinet ouvert). 0 = désactivé.">i</span></label>
+        <div class="unit-in"><input type="number" name="leak_continuous_min" min="0" max="1440"><span>min</span></div></div>
+      <div class="row"><label>Surveillance de nuit <span class="tip" tabindex="0" data-tip="Alarme si plus de N litres sont consommés pendant la plage horaire. Maximum 0 = désactivé.">i</span></label>
+        <div class="unit-in">de <input type="number" name="leak_night_start_h" min="0" max="23" style="width:70px"> h à
+          <input type="number" name="leak_night_end_h" min="0" max="23" style="width:70px"> h, max
+          <input type="number" name="leak_night_max_l" min="0" max="10000" style="width:90px"> L</div></div>
+      <details><summary>Entrée impulsions (avancé)</summary>
+        <div class="row"><label>Litres par impulsion <span class="tip" tabindex="0" data-tip="1 pour l'IZAR PULSE 1 L.">i</span></label>
+          <input type="number" name="liters_per_pulse" min="1" max="1000"></div>
+        <div class="row"><label>Active à l'état bas <span class="tip" tabindex="0" data-tip="Coché pour l'IZAR PULSE (collecteur ouvert) et l'optocoupleur recommandé.">i</span></label>
+          <input type="checkbox" name="pulse_active_low"></div>
+        <div class="row"><label>Durée min. active / repos <span class="tip" tabindex="0" data-tip="Filtre anti-parasites : une impulsion n'est comptée que si le signal reste stable au moins ce temps. 20 ms convient à 15 m de câble.">i</span></label>
+          <div class="unit-in"><input type="number" name="pulse_min_low_ms" min="1" max="1000" style="width:90px"> /
+            <input type="number" name="pulse_min_high_ms" min="1" max="1000" style="width:90px"> ms</div></div>
+        <div class="row"><label>Fréquence max. <span class="tip" tabindex="0" data-tip="Les impulsions plus rapprochées sont rejetées comme parasites (le compteur ne peut pas débiter plus). 0 = pas de limite.">i</span></label>
+          <div class="unit-in"><input type="number" name="pulse_max_rate" min="0" max="50" step="0.1"><span>imp./s</span></div></div>
+        <div class="row"><label>Fil d'alarme IZAR <span class="tip" tabindex="0" data-tip="Si le fil d'alarme (fraude / coupure) du module est câblé sur l'entrée dédiée.">i</span></label>
+          <span><input type="checkbox" name="tamper_enabled"> câblé &nbsp; <input type="checkbox" name="tamper_active_low"> actif à l'état bas</span></div>
+      </details>
+      <div class="save"><button class="btn primary" disabled>Enregistrer</button><span class="msg"></span></div>
     </form>
-    <h3>Historique des corrections</h3>
-    <table id="w_log"></table>
-  </fieldset>
+  </section>
 
-  <fieldset><legend>Alarme fuite</legend>
-    <p id="leak_state">–</p>
-    <button class="btn" id="b_ack">Acquitter l'alarme</button><span class="msg" id="m_ack"></span>
-  </fieldset>
+  <!-- ============================================================ Linky -->
+  <section class="tab" data-tab="linky">
+    <div class="card">
+      <h3>Réception TIC</h3>
+      <div id="tic_stats">–</div>
+    </div>
+    <form class="cfg card">
+      <h3>Réglages</h3>
+      <div class="row"><label>Inverser la ligne TIC <span class="tip" tabindex="0" data-tip="Normalement décoché avec le shield EthTInfo. À cocher seulement si aucune trame n'est reçue alors que le câblage est correct.">i</span></label>
+        <input type="checkbox" name="tic_inverted"></div>
+      <div class="row"><label>Alarme « Linky perdu » <span class="tip" tabindex="0" data-tip="Délai sans trame valide avant de signaler la perte du Linky.">i</span></label>
+        <div class="unit-in"><input type="number" name="tic_timeout_s" min="2" max="3600"><span>s</span></div></div>
+      <div class="save"><button class="btn primary" disabled>Enregistrer</button><span class="msg"></span></div>
+    </form>
+  </section>
 
-  <form id="f_cfg">
-    <fieldset><legend>Eau – détection de fuite</legend>
-      <div class="row"><label>Mode absence</label><input type="checkbox" name="absence_mode">
-        <small>Toute consommation déclenche une alarme</small></div>
-      <div class="row"><label>Débit continu (min)</label><input type="number" name="leak_continuous_min" min="0" max="1440">
-        <small>Alarme si l'eau coule sans interruption plus longtemps ; 0 = désactivé</small></div>
-      <div class="row"><label>Fenêtre de nuit (début h)</label><input type="number" name="leak_night_start_h" min="0" max="23"></div>
-      <div class="row"><label>Fenêtre de nuit (fin h)</label><input type="number" name="leak_night_end_h" min="0" max="23"></div>
-      <div class="row"><label>Maximum la nuit (L)</label><input type="number" name="leak_night_max_l" min="0" max="10000">
-        <small>0 = désactivé</small></div>
-    </fieldset>
+  <!-- ============================================================ data -->
+  <section class="tab" data-tab="donnees">
+    <div class="card">
+      <h3>Valeurs aberrantes
+        <span class="tip" tabindex="0" data-tip="L'historique est analysé toutes les 6 heures. Une valeur est aberrante quand elle dépasse ce qui est physiquement possible (puissance souscrite × 1,5 pour l'électricité, débit maximal pour l'eau). La correction proposée la remplace par la médiane des valeurs voisines ; elle s'applique aussi aux heures, jours et mois concernés, et reste annulable.">i</span>
+        <button class="btn small" id="b_rescan" style="float:right">Relancer l'analyse</button></h3>
+      <div id="anomalies">–</div>
+      <div id="linky_events"></div>
+      <details id="fixes_box"><summary>Corrections enregistrées</summary><div id="fixes"></div></details>
+      <span class="msg" id="m_anom"></span>
+    </div>
 
-    <fieldset><legend>Eau – entrée impulsions</legend>
-      <div class="row"><label>Litres par impulsion</label><input type="number" name="liters_per_pulse" min="1" max="1000"></div>
-      <div class="row"><label>Impulsion active à l'état bas</label><input type="checkbox" name="pulse_active_low">
-        <small>Coché pour l'IZAR PULSE (collecteur ouvert) et l'optocoupleur recommandé</small></div>
-      <div class="row"><label>Durée min. active (ms)</label><input type="number" name="pulse_min_low_ms" min="1" max="1000"></div>
-      <div class="row"><label>Durée min. repos (ms)</label><input type="number" name="pulse_min_high_ms" min="1" max="1000"></div>
-      <div class="row"><label>Fréquence max. (impulsions/s)</label><input type="number" name="pulse_max_rate" min="0" max="50" step="0.1">
-        <small>Au-delà, l'impulsion est rejetée comme parasite ; 0 = pas de limite</small></div>
-      <div class="row"><label>Alarme IZAR (fil d'alarme câblé)</label><input type="checkbox" name="tamper_enabled"></div>
-      <div class="row"><label>Alarme active à l'état bas</label><input type="checkbox" name="tamper_active_low"></div>
-    </fieldset>
+    <div class="cols">
+      <div class="card">
+        <h3>Historique en mémoire flash <span class="tip" tabindex="0" data-tip="La mémoire flash (16 Mo) garde ~3 mois au pas minute, ~13 ans au pas horaire et ~45 ans au pas journalier. Au-delà, la carte microSD prend le relais.">i</span></h3>
+        <div id="rings"></div>
+        <p class="sub">Télécharger (CSV) :
+          <a href="/api/admin/export.csv?res=day">par jour</a> ·
+          <a href="/api/admin/export.csv?res=hour">par heure</a> ·
+          <a href="/api/admin/export.csv?res=min">par minute</a></p>
+      </div>
+      <div class="card">
+        <h3>Carte microSD <span class="tip" tabindex="0" data-tip="Archive complète (minutes, heures, jours) en CSV dans /HIST, lisible sur un PC. La flash reste la référence : une carte retirée, remplacée ou reformatée est re-remplie automatiquement. Les cartes exFAT (64 Go et plus) doivent être formatées ici en FAT32.">i</span></h3>
+        <p id="sd_state">–</p>
+        <div id="sd_sync"></div>
+        <form class="cfg">
+          <div class="row"><label>Archiver sur la carte</label><input type="checkbox" name="sd_export"></div>
+          <div class="save"><button class="btn primary" disabled>Enregistrer</button><span class="msg"></span></div>
+        </form>
+        <p>
+          <button class="btn" id="b_sd_remount">Redétecter</button>
+          <button class="btn danger" id="b_sd_format">Formater…</button><span class="msg" id="m_sd"></span>
+        </p>
+      </div>
+    </div>
+  </section>
 
-    <fieldset><legend>Linky</legend>
-      <div class="row"><label>Inverser la ligne TIC</label><input type="checkbox" name="tic_inverted">
-        <small>Normalement décoché avec le shield EthTInfo</small></div>
-      <div class="row"><label>Alarme « Linky perdu » après (s)</label><input type="number" name="tic_timeout_s" min="2" max="3600"></div>
-    </fieldset>
+  <!-- ============================================================ network -->
+  <section class="tab" data-tab="reseau">
+    <div class="cols">
+      <form class="cfg card">
+        <h3>Réseau et heure</h3>
+        <div class="row"><label>Nom d'hôte <span class="tip" tabindex="0" data-tip="Le module est joignable à l'adresse http://<nom>.local (et <nom>.home sur une Livebox).">i</span></label>
+          <input name="hostname" maxlength="31"></div>
+        <div class="row"><label>Adresse automatique (DHCP)</label><input type="checkbox" name="dhcp" id="cfg_dhcp"></div>
+        <div id="static_ip">
+          <div class="row"><label>Adresse IP</label><input name="ip" maxlength="15"></div>
+          <div class="row"><label>Masque</label><input name="netmask" maxlength="15"></div>
+          <div class="row"><label>Passerelle</label><input name="gateway" maxlength="15"></div>
+          <div class="row"><label>DNS</label><input name="dns" maxlength="15"></div>
+        </div>
+        <details><summary>Heure (avancé)</summary>
+          <div class="row"><label>Serveur NTP</label><input name="ntp_server" maxlength="63"></div>
+          <div class="row"><label>Fuseau <span class="tip" tabindex="0" data-tip="Format POSIX. France : CET-1CEST,M3.5.0,M10.5.0/3">i</span></label><input name="tz" maxlength="47"></div>
+        </details>
+        <div class="save"><button class="btn primary" disabled>Enregistrer</button><span class="msg"></span></div>
+      </form>
 
-    <fieldset><legend>MQTT</legend>
-      <div class="row"><label>Activé</label><input type="checkbox" name="mqtt_enabled"></div>
-      <div class="row"><label>Broker</label><input name="mqtt_uri" placeholder="mqtt://192.168.1.10:1883" maxlength="127"></div>
-      <div class="row"><label>Utilisateur</label><input name="mqtt_user" maxlength="63" autocomplete="off"></div>
-      <div class="row"><label>Mot de passe</label><input name="mqtt_pass" type="password" maxlength="63" autocomplete="new-password">
-        <small id="mqtt_pass_hint">Laisser vide pour ne pas changer</small></div>
-      <div class="row"><label>Topic de base</label><input name="mqtt_base" maxlength="63"></div>
-      <div class="row"><label>Client ID</label><input name="mqtt_client_id" maxlength="31"></div>
-      <div class="row"><label>Intervalle de publication (s)</label><input type="number" name="mqtt_interval_s" min="1" max="3600"></div>
-    </fieldset>
+      <form class="cfg card">
+        <h3>MQTT <span class="pill off" id="mqtt_state"></span></h3>
+        <div class="row"><label>Activé</label><input type="checkbox" name="mqtt_enabled"></div>
+        <div class="row"><label>Broker <span class="tip" tabindex="0" data-tip="mqtt://adresse:1883, ou mqtts:// pour une connexion chiffrée.">i</span></label>
+          <input name="mqtt_uri" placeholder="mqtt://192.168.1.10:1883" maxlength="127"></div>
+        <div class="row"><label>Utilisateur</label><input name="mqtt_user" maxlength="63" autocomplete="off"></div>
+        <div class="row"><label>Mot de passe</label><input name="mqtt_pass" type="password" maxlength="63" autocomplete="new-password" id="mqtt_pass"></div>
+        <div class="row"><label>Topic de base <span class="tip" tabindex="0" data-tip="Les données sont publiées en JSON sur <base>/linky et <base>/eau (retenus), les alarmes sur <base>/alarm.">i</span></label>
+          <input name="mqtt_base" maxlength="63"></div>
+        <details><summary>Avancé</summary>
+          <div class="row"><label>Client ID</label><input name="mqtt_client_id" maxlength="31"></div>
+          <div class="row"><label>Intervalle de publication</label><div class="unit-in"><input type="number" name="mqtt_interval_s" min="1" max="3600"><span>s</span></div></div>
+        </details>
+        <div class="save"><button class="btn primary" disabled>Enregistrer</button><span class="msg"></span></div>
+      </form>
+    </div>
+  </section>
 
-    <fieldset><legend>Réseau et heure</legend>
-      <div class="row"><label>Nom d'hôte</label><input name="hostname" maxlength="31"><small>Accessible via http://&lt;nom&gt;.local</small></div>
-      <div class="row"><label>DHCP</label><input type="checkbox" name="dhcp"></div>
-      <div class="row"><label>Adresse IP</label><input name="ip" maxlength="15"></div>
-      <div class="row"><label>Masque</label><input name="netmask" maxlength="15"></div>
-      <div class="row"><label>Passerelle</label><input name="gateway" maxlength="15"></div>
-      <div class="row"><label>DNS</label><input name="dns" maxlength="15"></div>
-      <div class="row"><label>Serveur NTP</label><input name="ntp_server" maxlength="63"></div>
-      <div class="row"><label>Fuseau (POSIX)</label><input name="tz" maxlength="47"></div>
-    </fieldset>
-
-    <fieldset><legend>Stockage</legend>
-      <div class="row"><label>Export CSV sur carte microSD</label><input type="checkbox" name="sd_export"></div>
-      <p>Télécharger l'historique (CSV) :
-        <a href="/api/admin/export.csv?res=day">par jour</a> ·
-        <a href="/api/admin/export.csv?res=hour">par heure</a> ·
-        <a href="/api/admin/export.csv?res=min">par minute</a></p>
-    </fieldset>
-
-    <p style="position:sticky;bottom:0;background:var(--bg);padding:10px 0;margin:0">
-      <button class="btn primary">Enregistrer les réglages</button><span class="msg" id="m_cfg"></span></p>
-  </form>
-
-  <div id="pass_slot"></div>
-
-  <fieldset><legend>Mise à jour du firmware</legend>
-    <input type="file" id="ota_file" accept=".bin">
-    <button class="btn primary" id="b_ota">Envoyer</button>
-    <progress id="ota_prog" value="0" max="100" class="hidden"></progress><span class="msg" id="m_ota"></span>
-    <p><small>Fichier <code>build/linky_eau.bin</code>. En cas d'échec au démarrage, l'ancienne version est restaurée automatiquement.</small></p>
-    <button class="btn danger" id="b_reboot">Redémarrer</button>
-  </fieldset>
-
-  <fieldset><legend>Diagnostic</legend>
-    <div id="diag">–</div>
-    <button class="btn" id="b_diag">Actualiser</button>
-  </fieldset>
+  <!-- ============================================================ maintenance -->
+  <section class="tab" data-tab="maint">
+    <div class="cols">
+      <div class="card">
+        <h3>Mise à jour du firmware <span class="tip" tabindex="0" data-tip="Fichier build/linky_eau.bin. Si la nouvelle version ne démarre pas correctement, l'ancienne est restaurée automatiquement.">i</span></h3>
+        <p class="sub" id="fw_version"></p>
+        <input type="file" id="ota_file" accept=".bin">
+        <p><button class="btn primary" id="b_ota">Installer</button>
+          <progress id="ota_prog" value="0" max="100" class="hidden"></progress><span class="msg" id="m_ota"></span></p>
+        <hr>
+        <button class="btn danger" id="b_reboot">Redémarrer le module</button>
+      </div>
+      <div id="pass_slot"></div>
+    </div>
+    <div class="card">
+      <h3>Diagnostic <button class="btn small" id="b_diag" style="float:right">Actualiser</button></h3>
+      <div id="diag">–</div>
+    </div>
+  </section>
 </div>
 </main>
 <script src="/app.js"></script>

@@ -19,6 +19,8 @@ typedef struct {
     int64_t tic_last_us;        /* esp_timer time of the last frame */
     tic_data_t tic;
     tic_stats_t tic_stats;
+    uint32_t tic_idx_rejected;  /* frames whose indexes were implausible (kept the previous ones) */
+    uint32_t tic_rebase_seq;    /* bumped when a new index baseline is accepted (meter change...) */
 
     /* ---- water ---- */
     uint64_t water_index_l;     /* meter index, litres */
@@ -39,6 +41,11 @@ void meter_state_get(meter_state_t *out);
 /* Lock / unlock for writers. Keep the critical section tiny. */
 meter_state_t *meter_state_lock(void);
 void meter_state_unlock(void);
+
+/* Tempo: per-colour totals (bleu, blanc, rouge) in Wh; false if not a Tempo meter. */
+bool meter_tic_tempo_wh(const tic_data_t *d, uint64_t out[3]);
+/* Contract from OPTARIF: 0 unknown, 1 base, 2 HC/HP, 3 EJP, 4 Tempo (= TARIFF_*). */
+int meter_tic_tariff(const tic_data_t *d);
 
 /* Off-peak (HC/HN/BBRHC*) part of the total index, Wh. */
 uint64_t meter_tic_offpeak_wh(const tic_data_t *d);

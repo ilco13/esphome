@@ -1,32 +1,42 @@
 # MQTT (plain JSON)
 
-Settings: admin page → **MQTT**. Base topic `<base>` defaults to `linky-eau`.
+Settings: admin page → **MQTT**. Base topic `<base>` defaults to `esphome`.
 
 | Topic                | Retained | Content                                    |
 |----------------------|----------|--------------------------------------------|
 | `<base>/status`      | yes      | `online` / `offline` (Last Will)           |
 | `<base>/info`        | yes      | `{"ip","mac","version","hostname"}`        |
-| `<base>/linky/state` | yes      | Linky values, every *interval* seconds     |
-| `<base>/water/state` | yes      | Water values, every *interval* seconds     |
+| `<base>/linky`       | yes      | Linky values, every *interval* seconds     |
+| `<base>/eau`         | yes      | Water values, every *interval* seconds     |
 | `<base>/alarm`       | no       | Event when an alarm starts or ends         |
 
 States are also published immediately when an alarm changes.
 
-## `<base>/linky/state`
+## `<base>/linky` (e.g. `esphome/linky`)
 
 ```json
 {"ok":true,"adco":"031762120162","optarif":"HC..","ptec":"HP..","isousc":45,
  "papp":1230,"triphase":false,"iinst":5,"imax":90,"adps":0,"hhphc":"A","motdetat":"000000",
  "index":{"HCHC":52890470,"HCHP":49126843},"index_courant":"HCHP",
- "total_wh":102017313,"today_wh":8450,"today_wh_hc":3120,
- "month_wh":214000,"month_wh_hc":90000,"year_wh":4100000,"year_wh_hc":1700000,"ts":1766053200}
+ "contrat":"hchp","periode":"HP","total_wh":102017313,
+ "today":{"wh":8450,"hc_wh":3120,"hp_wh":5330,"hc_pct":36.9,"hp_pct":63.1},
+ "month":{"wh":214000,"hc_wh":90000,"hp_wh":124000,"hc_pct":42.1,"hp_pct":57.9},
+ "year":{"wh":4100000,"hc_wh":1700000,"hp_wh":2400000,"hc_pct":41.5,"hp_pct":58.5},"ts":1766053200}
 ```
 
+* `contrat`: `base`, `hchp`, `ejp`, `tempo` or `inconnu` (from `OPTARIF`).
+* `periode`: `Base`, `HC`, `HP`, `HN` (EJP normal hours) or `PM` (EJP mobile peak).
+* `today` / `month` / `year` hold the consumption of the current day, month and year.
+  * Base contract: `wh` only.
+  * HC/HP, EJP and Tempo contracts: also the off-peak / peak split (`hc_*` = HC, or HN for EJP).
+  * Tempo contract: also `tempo_wh` and `tempo_pct`, each `[bleu, blanc, rouge]`.
+  * Percentages are rounded to 1 decimal.
+* Tempo: also `couleur` (`bleu`/`blanc`/`rouge`, today's colour), `demain` (`BLEU`/`BLAN`/`ROUG`/`----`) and the six `BBRxxxxx` indexes.
 * Three-phase meters: `iinst` / `imax` are arrays `[L1,L2,L3]`, plus `pmax` and `ppot`.
-* Tempo meters also publish `demain` and the six `BBRxxxxx` indexes.
 * All energies are in **Wh**.
+* Linky indexes that go backwards, or rise faster than the subscribed power allows (a transmission error that got past the checksum), are discarded. The previous values are kept.
 
-## `<base>/water/state`
+## `<base>/eau` (e.g. `esphome/eau`)
 
 ```json
 {"index_l":123456,"index_m3":123.456,"flow_lpm":6.0,"today_l":245,"month_l":4210,"year_l":61000,
@@ -43,9 +53,9 @@ States are also published immediately when an alarm changes.
 
 ## Jeedom (MQTT Manager / jMQTT)
 
-1. Create an equipment subscribed to `linky-eau/#`.
+1. Create an equipment subscribed to `esphome/#`.
 2. Add info commands with a JSON path, for example:
-   * `linky-eau/linky/state` → `papp` (Puissance, VA), `index.HCHC`, `index.HCHP`, `today_wh`
-   * `linky-eau/water/state` → `index_m3`, `flow_lpm`, `today_l`, `leak`
-   * `linky-eau/status` → online / offline
-3. For leak notifications, trigger a scenario on `linky-eau/alarm` when `type == "leak"` and `active == true`.
+   * `esphome/linky` → `papp` (Puissance, VA), `index.HCHC`, `index.HCHP`, `today.wh`, `today.hc_pct`
+   * `esphome/eau` → `index_m3`, `flow_lpm`, `today_l`, `leak`
+   * `esphome/status` → online / offline
+3. For leak notifications, trigger a scenario on `esphome/alarm` when `type == "leak"` and `active == true`.

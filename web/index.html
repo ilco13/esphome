@@ -3,36 +3,44 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Linky &amp; eau</title>
+<title>ESPhome</title>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <header>
   <span id="conn" class="dot" title="Connexion temps réel"></span>
-  <h1>Linky &amp; compteur d'eau</h1>
+  <h1>ESPhome</h1>
   <span id="clock" class="sub"></span>
   <a href="/admin">Réglages&nbsp;⚙</a>
 </header>
 <main>
   <div id="alarm" class="banner"></div>
   <div id="ticwarn" class="banner warn">Linky : aucune trame reçue (vérifiez le câble TIC)</div>
+  <a id="anomwarn" class="banner warn" href="/admin.html#donnees" style="text-decoration:none"></a>
 
-  <h2>Électricité</h2>
+  <h2>Électricité <span id="contrat" class="pill off" style="vertical-align:2px"></span></h2>
   <div class="grid">
     <div class="card tile elec"><div class="label">Puissance apparente</div>
       <div class="value"><span id="papp">–</span><span class="unit">VA</span></div>
       <div class="sub" id="iinst">–</div></div>
     <div class="card tile elec"><div class="label">Période tarifaire</div>
       <div class="value" id="ptec">–</div>
-      <div class="sub" id="optarif">–</div></div>
+      <div class="sub" id="ptec_sub">–</div></div>
     <div class="card tile elec"><div class="label">Aujourd'hui</div>
       <div class="value"><span id="l_today">–</span><span class="unit">kWh</span></div>
-      <div class="sub" id="l_today_hc">–</div></div>
+      <div class="sub" id="l_today_split"></div></div>
     <div class="card tile elec"><div class="label">Ce mois</div>
       <div class="value"><span id="l_month">–</span><span class="unit">kWh</span></div>
-      <div class="sub" id="l_year">–</div></div>
+      <div class="sub" id="l_month_split"></div></div>
+    <div class="card tile elec"><div class="label">Cette année</div>
+      <div class="value"><span id="l_year">–</span><span class="unit">kWh</span></div>
+      <div class="sub" id="l_year_split"></div></div>
     <div class="card tile elec"><div class="label">Index</div>
       <div class="sub" id="indexes">–</div></div>
+  </div>
+  <div class="card" id="split_card" style="margin-top:12px">
+    <div class="label" style="margin-bottom:6px" id="split_title">Répartition</div>
+    <div id="split_rows"></div>
   </div>
 
   <h2>Eau</h2>
@@ -54,6 +62,11 @@
     <button data-r="min" class="active">48 heures</button>
     <button data-r="hour">30 jours</button>
     <button data-r="day">12 mois</button>
+    <button data-r="all">Tout</button>
+    <span style="flex:1"></span>
+    <button id="h_prev" title="Période précédente">◀</button>
+    <span id="h_range" class="sub" style="align-self:center;min-width:12em;text-align:center"></span>
+    <button id="h_next" title="Période suivante">▶</button>
   </div>
   <div class="card">
     <div class="chart-title" id="t_elec"></div>
@@ -66,8 +79,9 @@
   <div class="tabs" id="tabs2">
     <button data-p="day" class="active">Par jour</button>
     <button data-p="month">Par mois</button>
+    <button data-p="year">Par an</button>
   </div>
-  <div class="card"><table id="totals"></table></div>
+  <div class="card"><table id="totals"></table><div class="pager" id="pager"></div></div>
 </main>
 <script src="/app.js"></script>
 <script>Dashboard.start();</script>

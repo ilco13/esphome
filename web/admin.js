@@ -1,8 +1,14 @@
 'use strict';
-/* Admin page: login, forced password change, settings, water index, OTA, diagnostics. */
+/* Admin page: login, forced password change, then tabs (overview, water, Linky, data, network, maintenance). */
+
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const dt = (ts, o) => new Date(ts * 1000).toLocaleString('fr-FR', o || {weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'});
+const m3 = (l) => fmt3.format(l / 1000);
 
 const Admin = {
   cfg: null,
+  live: null,
+  tab: 'apercu',
 
   async init() {
     $('f_login').onsubmit = (e) => { e.preventDefault(); this.login(); };
@@ -31,8 +37,8 @@ const Admin = {
     }
   },
 
-  msg(id, text, ok) {
-    const el = $(id);
+  msg(el, text, ok) {
+    if (typeof el === 'string') el = $(el);
     el.textContent = text;
     el.className = 'msg ' + (ok === undefined ? '' : ok ? 'ok' : 'err');
   },
@@ -61,88 +67,249 @@ const Admin = {
     }
   },
 
+  /* ---------------------------------------------------------- tabs */
+  showTab(t) {
+    if (!document.querySelector(`section.tab[data-tab="${t}"]`)) t = 'apercu';
+    this.tab = t;
+    document.querySelectorAll('#atabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === t));
+    document.querySelectorAll('section.tab').forEach((s) => s.classList.toggle('hidden', s.dataset.tab !== t));
+    if (location.hash !== '#' + t) history.replaceState(null, '', '#' + t);
+    if (t === 'donnees') this.loadAnomalies();
+    if (t === 'maint' || t === 'linky') this.diag();
+    if (t === 'eau') this.loadLog();
+  },
+
+  badge(id, text, cls) {
+    const b = $(id);
+    b.textContent = text || '';
+    b.className = 'badge ' + (cls || '') + (text ? '' : ' hidden');
+  },
+
   async load() {
-    $('f_cfg').onsubmit = (e) => { e.preventDefault(); this.saveConfig(); };
+    document.querySelectorAll('#atabs button').forEach((b) => b.onclick = () => this.showTab(b.dataset.tab));
+    window.onhashchange = () => this.showTab(location.hash.slice(1));
+    this.showTab(location.hash.slice(1) || 'apercu');
+
+    document.querySelectorAll('form.cfg').forEach((f) => {
+      f.onsubmit = (e) => { e.preventDefault(); this.saveConfig(f); };
+      f.oninput = () => this.dirty(f, true);
+    });
+    window.onbeforeunload = () => (document.querySelector('form.cfg.dirty') ? true : undefined);
+    $('cfg_dhcp').onchange = () => $('static_ip').classList.toggle('hidden', $('cfg_dhcp').checked);
     $('f_index').onsubmit = (e) => { e.preventDefault(); this.setIndex(); };
+    $('new_index').oninput = () => this.previewIndex();
     $('b_ack').onclick = () => this.ackLeak();
     $('b_ota').onclick = () => this.ota();
     $('b_reboot').onclick = () => this.reboot();
     $('b_diag').onclick = () => this.diag();
+    $('b_sd_format').onclick = () => this.sdFormat();
+    $('b_sd_remount').onclick = () => this.sdRemount();
+    $('b_rescan').onclick = () => this.loadAnomalies(true);
+    this.cCpu = new Chart($('c_cpu'));
     await this.loadConfig();
     this.refreshLive();
-    this.loadLog();
     this.diag();
-    setInterval(() => this.refreshLive(), 2000);
+    this.system();
+    setInterval(() => { this.refreshLive(); this.system(); }, 2000);
+    setInterval(() => this.diag(), 15000);
   },
 
-  async loadConfig() {
-    this.cfg = await api('/api/admin/config');
-    for (const el of $('f_cfg').elements) {
+  /* ---------------------------------------------------------- settings forms */
+  dirty(f, on) {
+    f.classList.toggle('dirty', on);
+    const b = f.querySelector('.save button');
+    b.disabled = !on;
+    if (on) this.msg(f.querySelector('.save .msg'), 'Modifications non enregistrées');
+  },
+
+  fill(f) {
+    for (const el of f.elements) {
       if (!el.name) continue;
       if (el.name === 'pulse_max_rate') { el.value = this.cfg.pulse_max_rate_x10 / 10; continue; }
+      if (el.name === 'mqtt_pass') { el.value = ''; continue; }
       const v = this.cfg[el.name];
       if (v === undefined) continue;
       if (el.type === 'checkbox') el.checked = v; else el.value = v;
     }
-    $('mqtt_pass_hint').textContent = this.cfg.mqtt_pass_set ? 'Défini – laisser vide pour ne pas changer' : 'Aucun';
   },
 
-  async saveConfig() {
+  async loadConfig() {
+    this.cfg = await api('/api/admin/config');
+    document.querySelectorAll('form.cfg').forEach((f) => { this.fill(f); this.dirty(f, false); this.msg(f.querySelector('.save .msg'), ''); });
+    $('mqtt_pass').placeholder = this.cfg.mqtt_pass_set ? '•••••• (inchangé si vide)' : 'aucun';
+    $('static_ip').classList.toggle('hidden', !!this.cfg.dhcp);
+  },
+
+  async saveConfig(f) {
     const out = {};
-    for (const el of $('f_cfg').elements) {
+    for (const el of f.elements) {
       if (!el.name) continue;
       if (el.name === 'pulse_max_rate') { out.pulse_max_rate_x10 = Math.round(parseFloat(el.value || 0) * 10); continue; }
       if (el.type === 'checkbox') out[el.name] = el.checked;
       else if (el.type === 'number') out[el.name] = Number(el.value);
       else out[el.name] = el.value;
     }
+    const m = f.querySelector('.save .msg');
     try {
       const r = await postJSON('/api/admin/config', out);
-      this.msg('m_cfg', r.reboot_required ? 'Enregistré – redémarrage nécessaire pour les réglages réseau' : 'Enregistré', true);
-      await this.loadConfig();
+      this.cfg = await api('/api/admin/config');
+      this.fill(f);
+      this.dirty(f, false);
+      this.msg(m, r.reboot_required ? 'Enregistré – redémarrez le module pour appliquer les réglages réseau' : 'Enregistré ✓', true);
     } catch (e) {
-      this.msg('m_cfg', 'Valeur invalide : ' + e.message, false);
+      this.msg(m, 'Valeur invalide : ' + e.message, false);
     }
   },
 
+  /* ---------------------------------------------------------- live state, badges, overview */
   async refreshLive() {
-    try {
-      const d = await api('/api/live');
-      $('w_index').textContent = fmt3.format(d.water.index_l / 1000);
-      $('w_info').textContent = `${d.water.pulses_boot} impulsions depuis le démarrage, ${d.water.rejected} rejetées (parasites)`;
-      const why = {continuous: 'débit continu', night: 'consommation nocturne', absence: 'mode absence'};
-      $('leak_state').textContent = d.alarms.leak
-        ? 'ALARME : ' + d.alarms.leak_reasons.map((r) => why[r] || r).join(', ') : 'Aucune alarme de fuite';
-      $('b_ack').disabled = !d.alarms.leak;
-    } catch (e) { /* ignore */ }
+    let d;
+    try { d = await api('/api/live'); } catch (e) { return; }
+    this.live = d;
+    const w = d.water, a = d.alarms, l = d.linky;
+    $('w_index').textContent = m3(w.index_l);
+    $('w_info').innerHTML = `${fmt0.format(w.pulses_boot)} impulsions depuis le démarrage · ${fmt0.format(w.rejected)} rejetées ` +
+      '<span class="tip" tabindex="0" data-tip="Impulsions trop rapprochées, filtrées comme parasites. Un nombre qui augmente régulièrement indique un problème de câblage ou d\'antiparasitage.">i</span>';
+    const why = {continuous: 'débit continu', night: 'consommation nocturne', absence: 'mode absence'};
+    $('leak_state').innerHTML = a.leak
+      ? `<span class="pill bad">ALARME</span> ${a.leak_reasons.map((r) => why[r] || r).join(', ')}`
+      : '<span class="pill ok">Aucune fuite détectée</span>';
+    $('b_ack').disabled = !a.leak;
+    this.previewIndex();
+
+    this.badge('bd_eau', a.leak || a.tamper ? '!' : '', 'bad');
+    this.badge('bd_linky', a.tic_lost ? '!' : '', 'bad');
+    this.badge('bd_donnees', a.anomalies ? String(a.anomalies) : '', 'warn');
+
+    const st = (tab, title, pill, cls, sub) =>
+      `<a class="card tile stat" href="#${tab}"><div class="label">${title}</div><div><span class="pill ${cls}">${pill}</span></div><div class="sub">${sub}</div></a>`;
+    const mq = this.diagData ? this.diagData.mqtt_connected : undefined;
+    const sd = this.sd;
+    $('status').innerHTML = [
+      st('linky', 'Linky', a.tic_lost ? 'Perdu' : l && l.papp !== undefined ? 'Reçu' : 'En attente', a.tic_lost ? 'bad' : l && l.papp !== undefined ? 'ok' : 'warn',
+         l && l.papp !== undefined ? `${fmt0.format(l.papp)} VA · ${l.periode || l.ptec || ''}` : 'aucune trame valide'),
+      st('eau', 'Eau', a.leak ? 'Fuite ?' : a.tamper ? 'Alarme IZAR' : 'OK', a.leak || a.tamper ? 'bad' : 'ok', `${m3(w.index_l)} m³ · ${fmt1.format(w.flow_lpm || 0)} L/min`),
+      st('donnees', 'Historique', a.anomalies ? `${a.anomalies} à vérifier` : 'Cohérent', a.anomalies ? 'warn' : 'ok',
+         a.anomalies ? 'valeurs aberrantes détectées' : 'aucune valeur aberrante'),
+      st('donnees', 'Carte microSD', sd ? {mounted: 'OK', absent: 'Absente', no_fs: 'À formater', error: 'Erreur'}[sd.state] : '…',
+         sd ? {mounted: 'ok', absent: 'off', no_fs: 'warn', error: 'bad'}[sd.state] : 'off', sd && sd.state === 'mounted' ? `${fmtBytes(sd.total - sd.used)} libres` : 'archive longue durée'),
+      st('reseau', 'MQTT', mq === undefined ? '…' : !this.cfg.mqtt_enabled ? 'Désactivé' : mq ? 'Connecté' : 'Déconnecté',
+         !this.cfg.mqtt_enabled ? 'off' : mq ? 'ok' : 'bad', esc(this.cfg.mqtt_enabled ? this.cfg.mqtt_uri || 'broker non défini' : 'publication arrêtée')),
+      st('maint', 'Module', this.diagData && this.diagData.time_valid ? 'À l\'heure' : 'Heure inconnue', this.diagData && this.diagData.time_valid ? 'ok' : 'warn',
+         this.diagData ? `v${this.diagData.version} · ${this.diagData.ip}` : ''),
+    ].join('');
   },
 
-  async loadLog() {
-    const log = await api('/api/admin/water/log');
-    $('w_log').innerHTML = '<tr><th>Date</th><th>Ancien index (m³)</th><th>Nouvel index (m³)</th></tr>' +
-      (log.length ? log.map((e) => `<tr><td>${e.ts ? new Date(e.ts * 1000).toLocaleString('fr-FR') : '(heure inconnue)'}</td>` +
-        `<td>${fmt3.format(e.old_l / 1000)}</td><td>${fmt3.format(e.new_l / 1000)}</td></tr>`).join('')
-        : '<tr><td colspan="3">Aucune correction</td></tr>');
+  /* ---------------------------------------------------------- water index */
+  previewIndex() {
+    const v = parseFloat($('new_index').value);
+    if (!this.live || !(v >= 0)) { $('idx_preview').textContent = ''; return; }
+    const d = Math.round(v * 1000) - this.live.water.index_l;
+    const big = Math.abs(d) > 10000;
+    $('idx_preview').innerHTML = `Écart avec l'index actuel : <b class="${big ? 'err' : ''}">${d >= 0 ? '+' : ''}${fmt3.format(d / 1000)} m³</b>` +
+      (big ? ' – vérifiez la virgule' : '');
   },
 
-  async setIndex() {
-    const m3 = parseFloat($('new_index').value);
-    if (!(m3 >= 0)) return this.msg('m_index', 'Valeur invalide', false);
-    if (!confirm(`Remplacer l'index par ${fmt3.format(m3)} m³ ?`)) return;
+  async setIndex(confirmed) {
+    const v = parseFloat($('new_index').value);
+    if (!(v >= 0)) return this.msg('m_index', 'Valeur invalide', false);
+    if (!confirmed && !confirm(`Remplacer l'index par ${fmt3.format(v)} m³ ?`)) return;
     try {
-      await postJSON('/api/admin/water/index', {liters: Math.round(m3 * 1000)});
-      this.msg('m_index', 'Index corrigé', true);
+      await postJSON('/api/admin/water/index', {liters: Math.round(v * 1000), confirm: !!confirmed});
+      this.msg('m_index', 'Index corrigé ✓', true);
       $('new_index').value = '';
       this.refreshLive();
       this.loadLog();
     } catch (e) {
-      this.msg('m_index', e.message, false);
+      if (e.status === 409 && e.body) {
+        const d = e.body.delta_l / 1000;
+        let txt = `Attention : l'index changerait de ${d >= 0 ? '+' : ''}${fmt3.format(d)} m³ (actuel ${m3(e.body.current_l)} m³).`;
+        for (const k of [1000, 0.001]) {          /* a misplaced decimal point? */
+          const alt = v * k;
+          if (Math.abs(alt * 1000 - e.body.current_l) <= 10000) txt += `\nVouliez-vous saisir ${fmt3.format(alt)} m³ ?`;
+        }
+        if (confirm(txt + '\n\nConfirmer quand même cette valeur ?')) return this.setIndex(true);
+        this.msg('m_index', 'Correction annulée', false);
+      } else this.msg('m_index', e.message, false);
     }
+  },
+
+  async loadLog() {
+    let log;
+    try { log = await api('/api/admin/water/log'); } catch (e) { return; }
+    $('w_log').innerHTML = '<tr><th>Date</th><th>Ancien (m³)</th><th>Nouveau (m³)</th><th>Écart</th><th></th></tr>' +
+      (log.length ? log.map((e, i) => {
+        const d = e.new_l - e.old_l, big = Math.abs(d) > 10000 && e.old_l >= 10000;  /* not the initial setup */
+        return `<tr${big ? ' class="suspect"' : ''}><td>${e.ts ? dt(e.ts) : '(heure inconnue)'}</td><td>${m3(e.old_l)}</td><td>${m3(e.new_l)}</td>` +
+          `<td>${d >= 0 ? '+' : ''}${m3(d)}</td><td>${big && i === 0 ? `<button class="btn small" data-undo="${d}">Annuler</button>` : ''}</td></tr>`;
+      }).join('') : '<tr><td colspan="5">Aucune correction</td></tr>');
+    $('w_log').querySelectorAll('[data-undo]').forEach((b) => b.onclick = async () => {
+      const d = Number(b.dataset.undo), target = this.live.water.index_l - d;
+      if (!confirm(`Annuler cette correction de ${m3(d)} m³ ?\nL'index reviendra à ${m3(target)} m³ (consommation depuis incluse).`)) return;
+      try {
+        await postJSON('/api/admin/water/index', {liters: target, confirm: true});
+        this.refreshLive();
+        this.loadLog();
+      } catch (e) { alert(e.message); }
+    });
+    if (log.some((e, i) => i === 0 && e.old_l >= 10000 && Math.abs(e.new_l - e.old_l) > 10000)) $('w_log').closest('details').open = true;
   },
 
   async ackLeak() {
     try { await postJSON('/api/admin/leak/ack'); this.msg('m_ack', 'Acquittée', true); } catch (e) { this.msg('m_ack', e.message, false); }
     setTimeout(() => this.refreshLive(), 1500);
+  },
+
+  /* ---------------------------------------------------------- aberrant values */
+  async loadAnomalies(rescan) {
+    if (rescan) this.msg('m_anom', 'Analyse de l\'historique…');
+    let d;
+    try { d = await api('/api/admin/anomalies' + (rescan ? '?rescan=1' : '')); } catch (e) { return this.msg('m_anom', e.message, false); }
+    if (rescan) this.msg('m_anom', 'Analyse terminée', true);
+    const RES = {min: 'minute', hour: 'heure', day: 'jour'};
+    const period = (a) => a.res === 'day' ? dt(a.t0, {weekday: 'short', day: '2-digit', month: 'short', year: 'numeric'})
+      : a.res === 'hour' ? `${dt(a.t0, {weekday: 'short', day: '2-digit', month: 'short', year: 'numeric'})}, ${new Date(a.t0 * 1000).getHours()} h`
+      : dt(a.t0);
+    const val = (k, v) => k === 'water' ? (v >= 10000 ? `${fmt1.format(v / 1000)} m³` : `${fmt0.format(v)} L`) : `${fmt1.format(v / 1000)} kWh`;
+    $('anomalies').innerHTML = d.anomalies.length
+      ? '<table><tr><th>Période</th><th>Compteur</th><th>Enregistré</th><th>Maximum possible</th><th>Proposé</th><th></th></tr>' +
+        d.anomalies.map((a, i) => `<tr><td>${period(a)} <small class="sub">(${RES[a.res]})</small></td>` +
+          `<td>${a.kind === 'water' ? '💧 Eau' : '⚡ Électricité'}</td><td class="err"><b>${val(a.kind, a.value)}</b></td>` +
+          `<td>${val(a.kind, a.limit)}</td><td>${val(a.kind, a.proposed)}</td>` +
+          `<td class="actions"><button class="btn small primary" data-fix="${i}">Corriger</button>` +
+          `<button class="btn small" data-keep="${i}" title="La valeur est juste : ne plus la signaler">Garder</button></td></tr>`).join('') + '</table>'
+      : '<p><span class="pill ok">Aucune valeur aberrante</span> dans l\'historique.</p>';
+    const send = async (a, ignore) => {
+      try {
+        await postJSON('/api/admin/anomalies/fix', {t0: a.t0, t1: a.t1, kind: a.kind, res: a.res, amount: a.value - a.proposed, ignore});
+        this.loadAnomalies();
+        this.refreshLive();
+      } catch (e) { this.msg('m_anom', e.message, false); }
+    };
+    $('anomalies').querySelectorAll('[data-fix]').forEach((b) => b.onclick = () => {
+      const a = d.anomalies[b.dataset.fix];
+      if (confirm(`Remplacer ${val(a.kind, a.value)} par ${val(a.kind, a.proposed)} (${period(a)}) ?\nLes totaux de l'heure, du jour, du mois et de l'année seront corrigés. Annulable.`)) send(a, false);
+    });
+    $('anomalies').querySelectorAll('[data-keep]').forEach((b) => b.onclick = () => send(d.anomalies[b.dataset.keep], true));
+
+    $('linky_events').innerHTML = d.linky_events.length
+      ? '<div class="notice"><b>Saut d\'index Linky détecté</b> <span class="tip" tabindex="0" data-tip="Les index ont changé brutalement de façon durable (compteur remplacé, remise à zéro par Enedis…). Le saut n\'a pas été compté comme consommation.">i</span><ul>' +
+        d.linky_events.map((e) => `<li>${dt(e.ts)} : ${fmt3.format(e.from_wh / 1000)} → ${fmt3.format(e.to_wh / 1000)} kWh</li>`).join('') +
+        '</ul><button class="btn small" id="b_levt">J\'ai compris</button></div>' : '';
+    if ($('b_levt')) $('b_levt').onclick = async () => { await postJSON('/api/admin/anomalies/linky_clear'); this.loadAnomalies(); };
+    if (d.tic_index_rejected) {
+      $('linky_events').innerHTML += `<p class="sub">${fmt0.format(d.tic_index_rejected)} trame(s) Linky avec un index incohérent ignorée(s) depuis le démarrage ` +
+        '<span class="tip" tabindex="0" data-tip="Le contrôle de la TIC ne détecte pas toutes les erreurs de transmission. Ces trames ont été écartées avant d\'atteindre l\'historique.">i</span></p>';
+    }
+
+    $('fixes_box').classList.toggle('hidden', !d.fixes.length);
+    $('fixes').innerHTML = '<table><tr><th>Période</th><th>Compteur</th><th>Action</th><th></th></tr>' +
+      d.fixes.map((f, i) => `<tr><td>${period(f)}</td><td>${f.kind === 'water' ? 'Eau' : 'Électricité'}</td>` +
+        `<td>${f.ignored ? 'Valeur conservée' : '− ' + val(f.kind, f.amount)}</td><td><button class="btn small" data-undo="${i}">Annuler</button></td></tr>`).join('') + '</table>';
+    $('fixes').querySelectorAll('[data-undo]').forEach((b) => b.onclick = async () => {
+      const f = d.fixes[b.dataset.undo];
+      try { await postJSON('/api/admin/anomalies/undo', {t0: f.t0, kind: f.kind}); this.loadAnomalies(); this.refreshLive(); } catch (e) { this.msg('m_anom', e.message, false); }
+    });
   },
 
   ota() {
@@ -171,6 +338,104 @@ const Admin = {
     this.msg('m_ota', 'Envoi…');
   },
 
+  /* ---------------------------------------------------------- system dashboard */
+  gauge(label, used, total, sub, color) {
+    const pct = total > 0 ? Math.min(100, (100 * used) / total) : 0;
+    const c = color || (pct < 70 ? cssVar('--ok') : pct < 90 ? cssVar('--warn') : cssVar('--bad'));
+    const r = 44, len = 2 * Math.PI * r, dash = (len * pct) / 100;
+    return `<div class="card gauge"><svg viewBox="0 0 110 110">
+      <circle cx="55" cy="55" r="${r}" fill="none" stroke="${cssVar('--line')}" stroke-width="11"/>
+      <circle cx="55" cy="55" r="${r}" fill="none" stroke="${c}" stroke-width="11" stroke-linecap="round"
+        stroke-dasharray="${dash} ${len}" transform="rotate(-90 55 55)"/>
+      <text x="55" y="61" text-anchor="middle" font-size="20" font-weight="650" fill="${cssVar('--fg')}">${total > 0 ? fmt0.format(pct) + '%' : '–'}</text>
+      </svg><div class="g-label">${label}</div><div class="g-sub">${sub}</div></div>`;
+  },
+
+  async system() {
+    let d;
+    try { d = await api('/api/admin/system'); } catch (e) { return; }
+    const last = (a) => (a && a.length ? a[a.length - 1] : 0);
+    const c0 = last(d.cpu.core0), c1 = last(d.cpu.core1);
+    const g = [
+      this.gauge('Cœur 0 · réseau/UI', c0, 100, `${fmt1.format(c0)} % de charge`, cssVar('--elec')),
+      this.gauge('Cœur 1 · comptage', c1, 100, `${fmt1.format(c1)} % de charge`, cssVar('--water')),
+      this.gauge('RAM interne', d.ram.used, d.ram.total, `${fmtBytes(d.ram.used)} / ${fmtBytes(d.ram.total)}`),
+      this.gauge('PSRAM', d.psram.used, d.psram.total, `${fmtBytes(d.psram.used)} / ${fmtBytes(d.psram.total)}`),
+      this.gauge('Flash historique', d.flash_history.used, d.flash_history.total,
+                 `${fmtBytes(d.flash_history.used)} / ${fmtBytes(d.flash_history.total)}`),
+    ];
+    if (d.firmware) g.push(this.gauge('Firmware', d.firmware.used, d.firmware.total,
+                                      `${fmtBytes(d.firmware.used)} / ${fmtBytes(d.firmware.total)}`));
+    g.push(d.sd.state === 'mounted'
+      ? this.gauge('Carte microSD', d.sd.used, d.sd.total, `${fmtBytes(d.sd.used)} / ${fmtBytes(d.sd.total)}`)
+      : this.gauge('Carte microSD', 0, 0, {absent: 'absente', no_fs: 'à formater', error: 'en erreur'}[d.sd.state]));
+    $('gauges').innerHTML = g.join('');
+
+    /* core load over the last 2 minutes */
+    const n = d.cpu.core0.length, per = d.cpu.period_s;
+    const xs = d.cpu.core0.map((_, i) => (i - n + 1) * per);
+    const series = [{name: 'Cœur 0 (réseau, interface, MQTT, stockage)', color: cssVar('--elec'), type: 'line', data: d.cpu.core0},
+                    {name: 'Cœur 1 (Linky, eau)', color: cssVar('--water'), type: 'line', data: d.cpu.core1}];
+    this.cCpu.draw({x: xs, series, ymax: 100, fmtX: (s) => (s === 0 ? 'maintenant' : `${s} s`),
+                    tipX: (s) => (s === 0 ? 'maintenant' : `il y a ${-s} s`),
+                    fmtY: (v) => fmt0.format(v) + ' %', fmtTip: (v) => fmt1.format(v) + ' %'});
+    legend($('t_cpu'), series);
+
+    /* history rings */
+    const rn = {min: 'Minutes', hour: 'Heures', day: 'Jours'};
+    const span = {min: 60, hour: 3600, day: 86400};
+    $('rings').innerHTML = d.rings.map((r) => {
+      const pct = (100 * r.count) / r.capacity;
+      const yrs = (r.capacity * span[r.ring]) / (365 * 86400);
+      const cap = yrs >= 1 ? `${fmt0.format(yrs)} ans` : `${fmt0.format(yrs * 365)} jours`;
+      return `<div class="barrow"><span>${rn[r.ring]}</span><div class="bar"><div style="width:${Math.max(pct, 0.5)}%"></div></div>` +
+             `<span>${fmt0.format(r.count)} / ${fmt0.format(r.capacity)} · ${cap}</span></div>`;
+    }).join('');
+
+    /* tasks */
+    d.tasks.sort((a, b) => (a.core - b.core) || (b.cpu_pct - a.cpu_pct));
+    $('tasks').innerHTML = '<tr><th>Tâche</th><th>Cœur</th><th>Priorité</th><th style="width:40%">Charge</th><th>Pile libre</th></tr>' +
+      d.tasks.map((t) => `<tr><td>${t.name}</td><td>${t.core < 0 ? '–' : t.core}</td><td>${t.prio}</td>` +
+        `<td><div class="barrow" style="grid-template-columns:1fr 60px;margin:0"><div class="bar"><div style="width:${Math.min(100, t.cpu_pct)}%;` +
+        `background:${t.core === 1 ? cssVar('--water') : cssVar('--elec')}"></div></div><span>${fmt1.format(t.cpu_pct)} %</span></div></td>` +
+        `<td>${fmt0.format(t.stack_free)}</td></tr>`).join('');
+
+    this.sd = d.sd;
+    this.renderSd(d.sd);
+  },
+
+  renderSd(sd) {
+    const pill = {mounted: ['ok', 'Montée'], absent: ['off', 'Absente'], no_fs: ['warn', 'Non formatée (exFAT ?)'],
+                  error: ['bad', 'Erreur d\'écriture']}[sd.state];
+    let txt = `<span class="pill ${pill[0]}">${pill[1]}</span> `;
+    if (sd.state === 'mounted') txt += `${fmtBytes(sd.total - sd.used)} libres sur ${fmtBytes(sd.total)} · test d'écriture ${sd.write_ok ? 'OK' : 'en échec'}`;
+    else if (sd.state === 'no_fs') txt += 'La carte répond mais n\'est pas en FAT32 : formatez-la.';
+    else if (sd.state === 'absent') txt += 'Insérez une carte : elle sera détectée sous 5 minutes, ou cliquez « Redétecter ».';
+    $('sd_state').innerHTML = txt;
+    const rn = ['Minutes', 'Heures', 'Jours'];
+    $('sd_sync').innerHTML = sd.state !== 'mounted' ? '' : '<table><tr><th>Archive</th><th>Copié jusqu\'au</th><th>Restant</th></tr>' +
+      rn.map((n, i) => `<tr><td>${n}</td><td>${sd.exported_ts[i] ? new Date(sd.exported_ts[i] * 1000).toLocaleString('fr-FR') : '—'}</td>` +
+        `<td>${sd.pending[i] ? fmt0.format(sd.pending[i]) + ' enregistrements' : '<span class="pill ok">à jour</span>'}</td></tr>`).join('') + '</table>';
+    $('b_sd_format').disabled = sd.state === 'absent' || sd.busy;
+  },
+
+  async sdFormat() {
+    const w = prompt('Le formatage EFFACE tout le contenu de la carte.\nL\'archive sera ensuite recopiée depuis la mémoire flash.\n\nTapez FORMATER pour confirmer :');
+    if (w !== 'FORMATER') return;
+    this.msg('m_sd', 'Formatage en cours (peut prendre jusqu\'à une minute)…');
+    try {
+      await postJSON('/api/admin/sd/format', {confirm: 'FORMATER'});
+      this.msg('m_sd', 'Carte formatée', true);
+    } catch (e) { this.msg('m_sd', 'Échec : ' + e.message, false); }
+    this.system();
+  },
+
+  async sdRemount() {
+    this.msg('m_sd', 'Détection…');
+    try { await postJSON('/api/admin/sd/remount'); this.msg('m_sd', ''); } catch (e) { this.msg('m_sd', e.message, false); }
+    this.system();
+  },
+
   async reboot() {
     if (!confirm('Redémarrer le module ?')) return;
     await postJSON('/api/admin/reboot');
@@ -181,28 +446,29 @@ const Admin = {
   async diag() {
     let d;
     try { d = await api('/api/admin/diag'); } catch (e) { return; }
+    this.diagData = d;
     const up = d.uptime_s;
     const upTxt = `${Math.floor(up / 86400)} j ${Math.floor((up % 86400) / 3600)} h ${Math.floor((up % 3600) / 60)} min`;
+    $('fw_version').textContent = `Version installée : ${d.version} (${d.build}), partition ${d.partition}`;
+    $('mqtt_state').textContent = !this.cfg || !this.cfg.mqtt_enabled ? 'désactivé' : d.mqtt_connected ? 'connecté' : 'déconnecté';
+    $('mqtt_state').className = 'pill ' + (!this.cfg || !this.cfg.mqtt_enabled ? 'off' : d.mqtt_connected ? 'ok' : 'bad');
+    const t = d.tic, tot = t.frames_ok + t.frames_bad;
+    $('tic_stats').innerHTML = '<table>' + [
+      ['Trames correctes', fmt0.format(t.frames_ok) + (tot ? ` (${fmt1.format((100 * t.frames_ok) / tot)} %)` : ''),
+       'Trames dont tous les groupes ont un checksum valide.'],
+      ['Trames avec erreurs', fmt0.format(t.frames_bad), 'Au moins un groupe invalide : les autres groupes de la trame sont quand même utilisés.'],
+      ['Trames interrompues', fmt0.format(t.frames_aborted), 'Trame coupée (EOT) ou incomplète.'],
+      ['Groupes valides / invalides', `${fmt0.format(t.groups_ok)} / ${fmt0.format(t.groups_bad)}`, 'Un taux d\'invalides élevé indique un problème de câblage ou de polarité.'],
+      ['Index incohérents ignorés', fmt0.format(t.index_rejected || 0), 'Index qui reculent ou progressent plus vite que la puissance souscrite ne le permet : erreur de transmission non détectée par le checksum.'],
+    ].map(([k, v, tip]) => `<tr><td>${k} <span class="tip" tabindex="0" data-tip="${esc(tip)}">i</span></td><td>${v}</td></tr>`).join('') + '</table>';
     const kv = [
       ['Version', `${d.version} (IDF ${d.idf}, ${d.build}) – partition ${d.partition}`],
       ['Réseau', `${d.ip} · ${d.mac}`], ['En service depuis', upTxt],
       ['Heure synchronisée', d.time_valid ? 'oui' : 'non'], ['MQTT', d.mqtt_connected ? 'connecté' : 'déconnecté'],
-      ['Carte microSD', d.sd ? 'présente' : 'absente'],
-      ['RAM interne libre', `${fmt0.format(d.heap_internal_free / 1024)} Ko (min ${fmt0.format(d.heap_internal_min / 1024)} Ko)`],
-      ['PSRAM libre', `${fmt0.format(d.psram_free / 1024)} Ko`],
-      ['Trames TIC', `${d.tic.frames_ok} correctes, ${d.tic.frames_bad} avec erreurs, ${d.tic.frames_aborted} interrompues ` +
-                     `(groupes : ${d.tic.groups_ok} ok / ${d.tic.groups_bad} invalides)`],
+      ['RAM interne libre (minimum atteint)', `${fmtBytes(d.heap_internal_free)} (${fmtBytes(d.heap_internal_min)})`],
       ['Impulsions eau', `${d.water.pulses_boot} acceptées, ${d.water.rejected} rejetées`],
-      ['Historique', d.history.map((h) => `${h.ring} ${h.count}/${h.capacity}`).join(' · ')],
     ];
-    let html = '<table>' + kv.map(([k, v]) => `<tr><td>${k}</td><td style="text-align:left">${v}</td></tr>`).join('') + '</table>';
-    if (d.tasks) {
-      d.tasks.sort((a, b) => (a.core - b.core) || (b.prio - a.prio));
-      html += '<h3>Tâches</h3><table><tr><th>Tâche</th><th>Cœur</th><th>Priorité</th><th>CPU %</th><th>Pile libre</th></tr>' +
-        d.tasks.map((t) => `<tr><td>${t.name}</td><td>${t.core < 0 ? '–' : t.core}</td><td>${t.prio}</td>` +
-          `<td>${t.cpu_pct ?? ''}</td><td>${t.stack_free}</td></tr>`).join('') + '</table>';
-    }
-    $('diag').innerHTML = html;
+    $('diag').innerHTML = '<table>' + kv.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('') + '</table>';
   },
 };
 

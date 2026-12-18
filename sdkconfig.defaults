@@ -20,6 +20,7 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # --- Core placement: core 0 = network/UI, core 1 = metering ------------------
 CONFIG_ESP_MAIN_TASK_AFFINITY_CPU0=y
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+CONFIG_FREERTOS_TIMER_TASK_AFFINITY_CPU0=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 
 # --- No lost pulse / byte while flash is written -----------------------------

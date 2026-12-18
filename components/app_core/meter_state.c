@@ -39,3 +39,35 @@ uint64_t meter_tic_offpeak_wh(const tic_data_t *d)
     }
     return t;
 }
+
+bool meter_tic_tempo_wh(const tic_data_t *d, uint64_t out[3])
+{
+    static const int pairs[3][2] = {{TIC_IDX_BBRHCJB, TIC_IDX_BBRHPJB},
+                                    {TIC_IDX_BBRHCJW, TIC_IDX_BBRHPJW},
+                                    {TIC_IDX_BBRHCJR, TIC_IDX_BBRHPJR}};
+    bool any = false;
+    for (int c = 0; c < 3; c++) {
+        out[c] = 0;
+        for (int k = 0; k < 2; k++) {
+            if (d->index_present & (1u << pairs[c][k])) {
+                out[c] += d->index[pairs[c][k]];
+                any = true;
+            }
+        }
+    }
+    return any;
+}
+
+int meter_tic_tariff(const tic_data_t *d)
+{
+    if (strncmp(d->optarif, "BBR", 3) == 0) return 4;
+    if (strncmp(d->optarif, "EJP", 3) == 0) return 3;
+    if (strncmp(d->optarif, "HC", 2) == 0) return 2;
+    if (strncmp(d->optarif, "BASE", 4) == 0) return 1;
+    /* OPTARIF not received yet: guess from the indexes */
+    if (d->index_present & ((1u << TIC_IDX_BBRHCJB) | (1u << TIC_IDX_BBRHPJB))) return 4;
+    if (d->index_present & (1u << TIC_IDX_EJPHN)) return 3;
+    if (d->index_present & (1u << TIC_IDX_HCHC)) return 2;
+    if (d->index_present & (1u << TIC_IDX_BASE)) return 1;
+    return 0;
+}

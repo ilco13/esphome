@@ -83,6 +83,13 @@ void tic_parser_feed(tic_parser_t *p, const uint8_t *buf, size_t len);
 /* Validate and decode one group "label SP value SP checksum" (without LF / CR). */
 bool tic_group_check(const char *group, size_t len, char *label, size_t lsz, char *value, size_t vsz);
 
+/* Plausibility of the energy indexes of `cur` compared with the last accepted
+ * values `ref`, dt_ms later: an index may not decrease, nor increase faster
+ * than the subscribed power allows (ISOUSC x 230 V x phases x 1.5, + 50 Wh).
+ * The 6-bit TIC checksum lets about 1 corrupted group in 64 through: this
+ * catches the resulting aberrant indexes. */
+bool tic_indexes_plausible(const tic_data_t *ref, const tic_data_t *cur, uint32_t dt_ms);
+
 /* Sum of all present energy indexes, Wh. */
 uint64_t tic_total_wh(const tic_data_t *d);
 

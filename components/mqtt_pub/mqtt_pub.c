@@ -173,14 +173,14 @@ static void mqtt_task(void *arg)
 
         cJSON *l = state_json_linky(&st, &td, &mo, &yr);
         cJSON_AddNumberToObject(l, "ts", ts);
-        publish_json("linky/state", l, true);
+        publish_json("linky", l, true);
         cJSON_Delete(l);
 
         cJSON *w = state_json_water(&st, &td, &mo, &yr);
         cJSON_AddBoolToObject(w, "leak", st.leak != 0);
         cJSON_AddBoolToObject(w, "tamper", st.tamper);
         cJSON_AddNumberToObject(w, "ts", ts);
-        publish_json("water/state", w, true);
+        publish_json("eau", w, true);
         cJSON_Delete(w);
     }
 }

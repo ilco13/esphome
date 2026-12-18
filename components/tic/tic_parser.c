@@ -214,3 +214,17 @@ int tic_current_index(const tic_data_t *d)
     }
     return -1;
 }
+
+bool tic_indexes_plausible(const tic_data_t *ref, const tic_data_t *cur, uint32_t dt_ms)
+{
+    uint32_t amps = cur->isousc ? cur->isousc : (ref->isousc ? ref->isousc : 90);
+    double max_w = (double)amps * 230.0 * (cur->triphase ? 3.0 : 1.0) * 1.5;
+    double allowed = max_w * (double)dt_ms / 3600000.0 + 50.0;   /* Wh */
+    for (int i = 0; i < TIC_IDX_COUNT; i++) {
+        uint16_t bit = (uint16_t)(1u << i);
+        if (!(ref->index_present & bit) || !(cur->index_present & bit)) continue;
+        if (cur->index[i] < ref->index[i]) return false;
+        if ((double)(cur->index[i] - ref->index[i]) > allowed) return false;
+    }
+    return true;
+}

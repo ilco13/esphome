@@ -6,6 +6,7 @@
 #include "esp_eth_mac_esp.h"
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
+#include "esp_sntp.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "lwip/ip4_addr.h"
@@ -16,6 +17,18 @@ static esp_netif_t *s_netif;
 static esp_eth_handle_t s_eth;
 static volatile bool s_up;
 static uint8_t s_mac[6];
+static char s_ntp_server[64];   /* lwIP keeps this pointer: must outlive net_eth_start() */
+static char s_hostname[32];     /* same for the netif / mDNS hostname */
+
+static void on_time_sync(struct timeval *tv)
+{
+    time_t now = tv->tv_sec;
+    struct tm tm;
+    char buf[32];
+    localtime_r(&now, &tm);
+    strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", &tm);
+    ESP_LOGI(TAG, "time synchronised: %s", buf);
+}
 
 bool net_is_up(void) { return s_up; }
 bool net_time_valid(void) { return time(NULL) > 1700000000; }
@@ -55,6 +68,9 @@ static void on_ip(void *arg, esp_event_base_t base, int32_t id, void *data)
     ip_event_got_ip_t *e = (ip_event_got_ip_t *)data;
     ESP_LOGI(TAG, "got IP " IPSTR " gw " IPSTR, IP2STR(&e->ip_info.ip), IP2STR(&e->ip_info.gw));
     s_up = true;
+    /* (re)start SNTP now that DNS and the gateway are usable: if it was started
+     * while the cable was unplugged, lwIP would otherwise wait for its backoff */
+    if (!esp_sntp_restart()) esp_netif_sntp_start();
 }
 
 static void apply_static_ip(const app_config_t *c)
@@ -88,9 +104,11 @@ esp_err_t net_eth_start(void)
 
     esp_netif_config_t ncfg = ESP_NETIF_DEFAULT_ETH();
     s_netif = esp_netif_new(&ncfg);
-    esp_netif_set_hostname(s_netif, cfg.hostname);
+    strlcpy(s_hostname, cfg.hostname, sizeof s_hostname);
+    esp_netif_set_hostname(s_netif, s_hostname);
 
     eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
+    mac_config.flags |= ETH_MAC_FLAG_PIN_TO_CORE;   /* emac_rx on core 0 (we are called from core 0) */
     eth_esp32_emac_config_t emac = ETH_ESP32_EMAC_DEFAULT_CONFIG();   /* P4: RMII pins 28-30,34,35,49,50 */
     emac.smi_gpio.mdc_num = CONFIG_APP_ETH_MDC_GPIO;
     emac.smi_gpio.mdio_num = CONFIG_APP_ETH_MDIO_GPIO;
@@ -115,13 +133,17 @@ esp_err_t net_eth_start(void)
     /* SNTP + timezone */
     setenv("TZ", cfg.tz, 1);
     tzset();
-    esp_sntp_config_t sc = ESP_NETIF_SNTP_DEFAULT_CONFIG(cfg.ntp_server);
+    strlcpy(s_ntp_server, cfg.ntp_server[0] ? cfg.ntp_server : "pool.ntp.org", sizeof s_ntp_server);
+    esp_sntp_config_t sc = ESP_NETIF_SNTP_DEFAULT_CONFIG(s_ntp_server);
+    sc.start = false;
+    sc.sync_cb = on_time_sync;                 /* started on IP_EVENT_ETH_GOT_IP */
     esp_netif_sntp_init(&sc);
+    if (s_up) esp_netif_sntp_start();  /* IP obtained before SNTP was initialised */
 
     /* mDNS: http://<hostname>.local */
     if (mdns_init() == ESP_OK) {
-        mdns_hostname_set(cfg.hostname);
-        mdns_instance_name_set("Linky + compteur d'eau");
+        mdns_hostname_set(s_hostname);
+        mdns_instance_name_set("ESPhome");
         mdns_service_add(NULL, "_http", "_tcp", 80, NULL, 0);
     }
     return ESP_OK;

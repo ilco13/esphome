@@ -26,8 +26,8 @@ void app_config_defaults(app_config_t *c)
     strcpy(c->tz, "CET-1CEST,M3.5.0,M10.5.0/3");
     c->mqtt_enabled = false;
     strcpy(c->mqtt_uri, "mqtt://192.168.1.10:1883");
-    strcpy(c->mqtt_base, "linky-eau");
-    strcpy(c->mqtt_client_id, "linky-eau");
+    strcpy(c->mqtt_base, "esphome");
+    strcpy(c->mqtt_client_id, "esphome");
     c->mqtt_interval_s = 10;
     c->tic_inverted = false;
     c->tic_timeout_s = 10;

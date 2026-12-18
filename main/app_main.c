@@ -67,7 +67,7 @@ static void check_factory_reset(void)
 void app_main(void)
 {
     const esp_app_desc_t *app = esp_app_get_description();
-    ESP_LOGI(TAG, "Linky + eau %s (IDF %s)", app->version, app->idf_ver);
+    ESP_LOGI(TAG, "ESPhome %s (IDF %s)", app->version, app->idf_ver);
 
     init_nvs();
     check_factory_reset();

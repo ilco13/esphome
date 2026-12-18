@@ -12,6 +12,7 @@
 #include "meter_state.h"
 #include "app_config.h"
 #include "history_sd.h"
+#include "history_fix.h"
 
 static const char *TAG = "history";
 
@@ -35,8 +36,8 @@ typedef struct {
 static const esp_partition_t *s_part;
 static ring_t s_ring[HIST_RING_COUNT] = {
     [HIST_MIN]  = {.name = "min",  .off = 0,                .size = 8u * 1024 * 1024},
-    [HIST_HOUR] = {.name = "hour", .off = 8u * 1024 * 1024,  .size = 4u * 1024 * 1024},
-    [HIST_DAY]  = {.name = "day",  .off = 12u * 1024 * 1024, .size = 1u * 1024 * 1024},
+    [HIST_HOUR] = {.name = "hour", .off = 8u * 1024 * 1024,  .size = 7u * 1024 * 1024},
+    [HIST_DAY]  = {.name = "day",  .off = 15u * 1024 * 1024, .size = 1u * 1024 * 1024},
 };
 static SemaphoreHandle_t s_lock;
 
@@ -127,7 +128,7 @@ static esp_err_t ring_append(ring_t *rg, hist_rec_t *r)
     return err;
 }
 
-int history_query(hist_res_t res, uint32_t from, uint32_t to, hist_rec_t *out, int max)
+static int query_raw(hist_res_t res, uint32_t from, uint32_t to, hist_rec_t *out, int max)
 {
     if (res >= HIST_RING_COUNT || max <= 0 || !s_part) return 0;
     ring_t *rg = &s_ring[res];
@@ -166,6 +167,82 @@ int history_query(hist_res_t res, uint32_t from, uint32_t to, hist_rec_t *out, i
     return n;
 }
 
+int history_query(hist_res_t res, uint32_t from, uint32_t to, hist_rec_t *out, int max)
+{
+    int n = query_raw(res, from, to, out, max);
+    history_fix_apply(res, out, n);
+    return n;
+}
+
+int history_query_forward(hist_res_t res, uint32_t from, hist_rec_t *out, int max)
+{
+    if (res >= HIST_RING_COUNT || max <= 0 || !s_part) return 0;
+    ring_t *rg = &s_ring[res];
+    int n = 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (!rg->have_last || rg->last.ts < from) {
+        xSemaphoreGive(s_lock);
+        return 0;
+    }
+    uint32_t nsec = rg->nslots / PER_SECTOR;
+    uint32_t newest = rg->head == 0 ? rg->nslots - 1 : rg->head - 1;
+    uint32_t head_sec = newest / PER_SECTOR;
+
+    /* walk back over the first record of each sector to find where ts < from */
+    uint32_t start_sec = head_sec, s = head_sec, last_seq = UINT32_MAX;
+    hist_rec_t r;
+    for (uint32_t k = 0; k < nsec; k++) {
+        if (ring_read(rg, s * PER_SECTOR, &r) != ESP_OK || !rec_valid(&r)) break;
+        if (last_seq != UINT32_MAX && (int32_t)(r.seq - last_seq) >= 0) break;  /* wrapped */
+        last_seq = r.seq;
+        start_sec = s;
+        if (r.ts < from) break;
+        s = s == 0 ? nsec - 1 : s - 1;
+    }
+
+    /* read forward up to the head */
+    uint8_t *sec = heap_caps_malloc(SECTOR, MALLOC_CAP_DEFAULT);
+    if (!sec) { xSemaphoreGive(s_lock); return 0; }
+    uint32_t cached = UINT32_MAX;
+    uint32_t slot = start_sec * PER_SECTOR;
+    for (uint32_t k = 0; k < rg->nslots && n < max && slot != rg->head; k++) {
+        uint32_t sc = slot / PER_SECTOR;
+        if (sc != cached) {
+            if (esp_partition_read(s_part, rg->off + sc * SECTOR, sec, SECTOR) != ESP_OK) break;
+            cached = sc;
+        }
+        hist_rec_t *rp = (hist_rec_t *)(sec + (slot % PER_SECTOR) * REC_SIZE);
+        if (rec_valid(rp) && rp->ts >= from) out[n++] = *rp;
+        slot = (slot + 1) % rg->nslots;
+    }
+    free(sec);
+    xSemaphoreGive(s_lock);
+    return n;
+}
+
+int history_query_all(hist_res_t res, uint32_t from, uint32_t to, hist_rec_t *out, int max)
+{
+    int n = history_query(res, from, to, out, max);
+    if (n == max || !history_sd_mounted()) return n;
+    int n_flash = n;
+    /* flash covers [out[0].ts, to): ask the card for what is older */
+    uint32_t sd_to = n ? out[0].ts : to;
+    if (sd_to <= from) return n;
+    int room = max - n;
+    hist_rec_t *older = heap_caps_malloc((size_t)room * sizeof(hist_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!older) return n;
+    int m = history_sd_query(res, from, sd_to, older, room);
+    if (m > 0) {
+        memmove(out + m, out, (size_t)n * sizeof(hist_rec_t));
+        memcpy(out, older, (size_t)m * sizeof(hist_rec_t));
+        n += m;
+        history_fix_apply(res, out, m);   /* the flash part is already corrected */
+    }
+    (void)n_flash;
+    free(older);
+    return n;
+}
+
 void history_ring_info(hist_res_t res, uint32_t *count, uint32_t *capacity)
 {
     *count = s_ring[res].count;
@@ -179,6 +256,8 @@ typedef struct {
     bool active;
     bool linky_ok, water_ok;    /* start values known */
     uint64_t linky0, offpeak0, water0;
+    bool tempo_ok;
+    uint64_t tempo0[3];
     uint64_t papp_sum;
     uint32_t papp_n;
     uint16_t papp_max, iinst_max;
@@ -238,6 +317,7 @@ static void bucket_open(hist_res_t res, uint32_t start, const meter_state_t *st)
             b->linky_ok = true;
         }
     }
+    if (st->tic_valid) b->tempo_ok = meter_tic_tempo_wh(&st->tic, b->tempo0);
     if (!b->water_ok || st->water_index_l < b->water0) {
         b->water_ok = true;
         b->water0 = st->water_index_l;
@@ -255,6 +335,14 @@ static void bucket_values(const bucket_t *b, const meter_state_t *st, hist_rec_t
         if (off >= b->offpeak0 && off - b->offpeak0 <= r->wh) r->wh_offpeak = (uint32_t)(off - b->offpeak0);
         r->linky_total_wh = tot;
         r->offpeak_total_wh = off;
+        r->tariff = (uint8_t)meter_tic_tariff(&st->tic);
+        uint64_t tw[3];
+        if (b->tempo_ok && meter_tic_tempo_wh(&st->tic, tw)) {
+            for (int c = 0; c < 3; c++) {
+                uint64_t d = tw[c] >= b->tempo0[c] ? (tw[c] - b->tempo0[c] + 5) / 10 : 0;
+                r->tempo_daw[c] = d > 0xFFFF ? 0xFFFF : (uint16_t)d;
+            }
+        }
         if (!b->linky_gap) r->flags |= HIST_F_LINKY;
     }
     if (b->water_ok && st->water_index_l >= b->water0) {
@@ -279,6 +367,7 @@ static void bucket_sample(bucket_t *b, const meter_state_t *st)
         b->offpeak0 = meter_tic_offpeak_wh(&st->tic);
         b->linky_gap = true;
     }
+    if (!b->tempo_ok) b->tempo_ok = meter_tic_tempo_wh(&st->tic, b->tempo0);
     uint32_t papp = st->tic.papp;
     b->papp_sum += papp;
     b->papp_n++;
@@ -295,6 +384,7 @@ static void add_totals(hist_totals_t *t, const hist_rec_t *r)
     t->wh += r->wh;
     t->wh_offpeak += r->wh_offpeak;
     t->water_l += r->water_l;
+    for (int c = 0; c < 3; c++) t->tempo_wh[c] += (uint64_t)r->tempo_daw[c] * 10;
 }
 
 /* Recompute totals of closed days for the current month and year. */
@@ -329,15 +419,25 @@ static void recompute_closed_totals(uint32_t now)
     xSemaphoreGive(s_tot_lock);
 }
 
+void history_totals_invalidate(void)
+{
+    xSemaphoreTake(s_tot_lock, portMAX_DELAY);
+    s_tot_year = -1;          /* history_task recomputes within a second */
+    xSemaphoreGive(s_tot_lock);
+}
+
 void history_get_totals(hist_totals_t *today, hist_totals_t *month, hist_totals_t *year)
 {
     hist_rec_t r = {0};
     xSemaphoreTake(s_tot_lock, portMAX_DELAY);
     if (s_b[HIST_DAY].active) bucket_values(&s_b[HIST_DAY], &s_cur, &r);
-    hist_totals_t t = {.wh = r.wh, .wh_offpeak = r.wh_offpeak, .water_l = r.water_l};
+    hist_totals_t t = {0};
+    add_totals(&t, &r);
     if (today) *today = t;
-    if (month) { *month = s_month_closed; month->wh += t.wh; month->wh_offpeak += t.wh_offpeak; month->water_l += t.water_l; }
-    if (year) { *year = s_year_closed; year->wh += t.wh; year->wh_offpeak += t.wh_offpeak; year->water_l += t.water_l; }
+    if (month) { *month = s_month_closed; month->wh += t.wh; month->wh_offpeak += t.wh_offpeak; month->water_l += t.water_l;
+                 for (int c = 0; c < 3; c++) month->tempo_wh[c] += t.tempo_wh[c]; }
+    if (year) { *year = s_year_closed; year->wh += t.wh; year->wh_offpeak += t.wh_offpeak; year->water_l += t.water_l;
+                for (int c = 0; c < 3; c++) year->tempo_wh[c] += t.tempo_wh[c]; }
     xSemaphoreGive(s_tot_lock);
 }
 
@@ -349,7 +449,7 @@ static void close_bucket(hist_res_t res, const meter_state_t *st, const app_conf
     esp_err_t err = ring_append(&s_ring[res], &r);
     xSemaphoreGive(s_lock);
     if (err != ESP_OK) ESP_LOGE(TAG, "write %s failed: %s", s_ring[res].name, esp_err_to_name(err));
-    if (cfg->sd_export && res != HIST_MIN) history_sd_append(res == HIST_DAY, &r);
+    (void)cfg;
 }
 
 static void history_task(void *arg)
@@ -358,6 +458,9 @@ static void history_task(void *arg)
     app_config_t cfg;
     uint64_t prev_water = 0;
     bool prev_water_set = false;
+    meter_state_t prev = {0};
+    bool prev_set = false;
+    uint32_t next_scan = 0;
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(1000));
@@ -378,6 +481,27 @@ static void history_task(void *arg)
         }
         prev_water = st.water_index_l;
         prev_water_set = true;
+
+        /* Linky baseline change accepted by the TIC reader (meter replaced,
+         * index reset): shift the bucket start values, the jump is not consumption */
+        if (prev_set && st.tic_rebase_seq != prev.tic_rebase_seq && prev.tic_valid && st.tic_valid) {
+            uint64_t a = tic_total_wh(&prev.tic), z = tic_total_wh(&st.tic);
+            uint64_t da = z - a, doff = meter_tic_offpeak_wh(&st.tic) - meter_tic_offpeak_wh(&prev.tic);
+            uint64_t t0[3], t1[3];
+            bool tempo = meter_tic_tempo_wh(&prev.tic, t0) && meter_tic_tempo_wh(&st.tic, t1);
+            xSemaphoreTake(s_tot_lock, portMAX_DELAY);
+            for (int i = 0; i < HIST_RING_COUNT; i++) {
+                s_b[i].linky0 += da;            /* modular arithmetic: also right for a decrease */
+                s_b[i].offpeak0 += doff;
+                if (tempo) for (int c = 0; c < 3; c++) s_b[i].tempo0[c] += t1[c] - t0[c];
+            }
+            xSemaphoreGive(s_tot_lock);
+            history_linky_event_add(now, a, z);
+            ESP_LOGW(TAG, "Linky index jump %llu -> %llu Wh: not counted as consumption",
+                     (unsigned long long)a, (unsigned long long)z);
+        }
+        prev = st;
+        prev_set = true;
 
         xSemaphoreTake(s_tot_lock, portMAX_DELAY);
         s_cur = st;
@@ -402,6 +526,13 @@ static void history_task(void *arg)
             bucket_sample(b, &st);
         }
         if (s_tot_year < 0) recompute_closed_totals(now);
+        /* look for aberrant values 2 min after boot, then every 6 h */
+        if (next_scan == 0) next_scan = now + 120;
+        else if ((int32_t)(now - next_scan) >= 0) {
+            history_anomalies_scan();
+            next_scan = now + 6 * 3600;
+        }
+        history_sd_tick(cfg.sd_export);   /* copies new hour / day records to the SD card */
     }
 }
 
@@ -423,6 +554,7 @@ esp_err_t history_start(void)
         }
         ring_scan(&s_ring[i]);
     }
+    history_fix_init();
     history_sd_init();
     if (xTaskCreatePinnedToCore(history_task, "history", 6144, NULL, 3, NULL, 0) != pdPASS) return ESP_ERR_NO_MEM;
     return ESP_OK;

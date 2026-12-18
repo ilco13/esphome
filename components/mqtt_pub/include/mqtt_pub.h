@@ -1,6 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include "esp_err.h"
-/* Plain JSON MQTT publisher (core 0). Topics: see docs/mqtt.md */
+/* Plain JSON MQTT publisher (core 0): <base>/linky, <base>/eau, <base>/alarm,
+ * <base>/status, <base>/info. See docs/mqtt.md */
 esp_err_t mqtt_pub_start(void);
 bool mqtt_pub_connected(void);

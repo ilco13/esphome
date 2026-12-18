@@ -83,7 +83,7 @@ records with a CRC. A torn write after a power cut is simply skipped.
 | Ring   | Size | Capacity                |
 |--------|------|-------------------------|
 | minute | 8 MB | ~91 days                |
-| hour   | 4 MB | ~7.5 years              |
+| hour   | 7 MB | ~13 years               |
 | day    | 1 MB | ~45 years               |
 
 Consumption during a reboot or power cut is attributed to the first bucket after

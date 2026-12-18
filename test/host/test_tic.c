@@ -178,8 +178,30 @@ static void test_triphase_short_frame(void)
     CHECK_EQ(tic_current_index(&cb_last), TIC_IDX_BASE);
 }
 
+static void test_plausibility(void)
+{
+    tic_data_t a = {0}, b;
+    a.isousc = 45;                       /* 45 A x 230 V x 1.5 = 15.5 kW */
+    a.index[TIC_IDX_HCHC] = 1000000;
+    a.index[TIC_IDX_HCHP] = 2000000;
+    a.index_present = (1u << TIC_IDX_HCHC) | (1u << TIC_IDX_HCHP);
+    b = a;
+    b.index[TIC_IDX_HCHP] += 10;         /* normal: 10 Wh in 2 s is 18 kW... */
+    CHECK(tic_indexes_plausible(&a, &b, 2000));       /* ...but within the 50 Wh margin */
+    b.index[TIC_IDX_HCHP] = a.index[TIC_IDX_HCHP] + 5000;
+    CHECK(!tic_indexes_plausible(&a, &b, 2000));      /* +5 kWh in 2 s: corrupted digit */
+    CHECK(tic_indexes_plausible(&a, &b, 3600000));    /* +5 kWh in 1 h: possible */
+    b = a;
+    b.index[TIC_IDX_HCHC] -= 1;
+    CHECK(!tic_indexes_plausible(&a, &b, 2000));      /* never decreases */
+    b = a;
+    b.index[TIC_IDX_HCHC] += 90000000;   /* 1 -> 9 in the high digit */
+    CHECK(!tic_indexes_plausible(&a, &b, 60000));
+}
+
 void run_tic_tests(void)
 {
+    RUN(test_plausibility);
     RUN(test_known_checksum);
     RUN(test_full_frame);
     RUN(test_byte_by_byte_and_parity_bit);

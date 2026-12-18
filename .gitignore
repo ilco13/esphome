@@ -5,3 +5,4 @@ sdkconfig.old
 dependencies.lock
 test/host/build/
 .vscode/
+__pycache__/

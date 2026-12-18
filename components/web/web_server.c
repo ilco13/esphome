@@ -22,6 +22,8 @@
 #include "meter_state.h"
 #include "state_json.h"
 #include "history.h"
+#include "history_sd.h"
+#include "sysinfo.h"
 #include "metering.h"
 #include "water_store.h"
 #include "net_eth.h"
@@ -154,17 +156,26 @@ static esp_err_t h_history(httpd_req_t *req)
     query_u32(q, "from", &from);
     query_u32(q, "to", &to);
 
-    hist_rec_t *recs = heap_caps_malloc(HIST_MAX_POINTS * sizeof(hist_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    /* daily history is returned in full (whole ring, up to ~45 years);
+     * minute / hour requests are windows chosen by the UI */
+    int max = HIST_MAX_POINTS;
+    if (res == HIST_DAY) {
+        uint32_t cnt, cap;
+        history_ring_info(HIST_DAY, &cnt, &cap);
+        (void)cnt;
+        max = (int)cap;
+    }
+    hist_rec_t *recs = heap_caps_malloc((size_t)max * sizeof(hist_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!recs) return httpd_resp_send_500(req);
-    int n = history_query(res, from, to, recs, HIST_MAX_POINTS);
+    int n = history_query_all(res, from, to, recs, max);
 
     /* stream a compact columnar JSON: {"res":"..","t":[..],"wh":[..],"hc":[..],"l":[..],"pa":[..],"pm":[..]} */
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     char buf[64];
-    snprintf(buf, sizeof buf, "{\"res\":\"%s\",\"n\":%d", res_s, n);
+    snprintf(buf, sizeof buf, "{\"res\":\"%s\",\"n\":%d,\"tariff\":%d", res_s, n, n ? recs[n - 1].tariff : 0);
     httpd_resp_send_chunk(req, buf, HTTPD_RESP_USE_STRLEN);
-    static const char *const cols[] = {"t", "wh", "hc", "l", "pa", "pm", "f"};
+    static const char *const cols[] = {"t", "wh", "hc", "l", "pa", "pm", "f", "tb", "tw", "tr"};
     char *line = malloc(2048);
     for (size_t c = 0; c < sizeof cols / sizeof cols[0] && line; c++) {
         size_t len = (size_t)snprintf(line, 2048, ",\"%s\":[", cols[c]);
@@ -179,6 +190,9 @@ static esp_err_t h_history(httpd_req_t *req)
             case 4: v = r->papp_avg; break;
             case 5: v = r->papp_max; break;
             case 6: v = r->flags; break;
+            case 7: v = r->tempo_daw[0] * 10UL; break;
+            case 8: v = r->tempo_daw[1] * 10UL; break;
+            case 9: v = r->tempo_daw[2] * 10UL; break;
             }
             len += (size_t)snprintf(line + len, 2048 - len, i ? ",%lu" : "%lu", v);
             if (len > 1900) {
@@ -309,8 +323,22 @@ static esp_err_t h_water_index(httpd_req_t *req)
     double liters = -1;
     if (cJSON_IsNumber(l)) liters = l->valuedouble;
     else if (cJSON_IsNumber(m3)) liters = m3->valuedouble * 1000.0;
+    bool confirmed = cJSON_IsTrue(o ? cJSON_GetObjectItem(o, "confirm") : NULL);
     cJSON_Delete(o);
-    if (liters < 0 || liters > 1e11) return send_error(req, "400 Bad Request", "invalid index");
+    o = NULL;
+    if (liters < 0 || liters > 1e11) { cJSON_Delete(o); return send_error(req, "400 Bad Request", "invalid index"); }
+    /* typo guard: a change of more than 10 m3 must be confirmed explicitly */
+    meter_state_t st;
+    meter_state_get(&st);
+    double delta = liters - (double)st.water_index_l;
+    if ((delta > 10000 || delta < -10000) && !confirmed) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "error", "large change, confirmation required");
+        cJSON_AddNumberToObject(e, "delta_l", delta);
+        cJSON_AddNumberToObject(e, "current_l", (double)st.water_index_l);
+        httpd_resp_set_status(req, "409 Conflict");
+        return send_json(req, e);
+    }
     if (water_meter_set_index((uint64_t)(liters + 0.5)) != ESP_OK)
         return send_error(req, "500 Internal Server Error", "save failed");
     return send_ok(req);
@@ -432,6 +460,7 @@ static esp_err_t h_diag(httpd_req_t *req)
     cJSON_AddNumberToObject(t, "frames_aborted", st.tic_stats.frames_aborted);
     cJSON_AddNumberToObject(t, "groups_ok", st.tic_stats.groups_ok);
     cJSON_AddNumberToObject(t, "groups_bad", st.tic_stats.groups_bad);
+    cJSON_AddNumberToObject(t, "index_rejected", st.tic_idx_rejected);
     cJSON *w = cJSON_AddObjectToObject(o, "water");
     cJSON_AddNumberToObject(w, "pulses_boot", st.pulses_boot);
     cJSON_AddNumberToObject(w, "rejected", st.pulses_rejected);
@@ -476,7 +505,142 @@ static esp_err_t h_diag(httpd_req_t *req)
     return send_json(req, o);
 }
 
+static esp_err_t h_system(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    return send_json(req, sysinfo_json());
+}
+
+static esp_err_t h_sd_format(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = read_json(req);
+    cJSON *c = o ? cJSON_GetObjectItem(o, "confirm") : NULL;
+    bool ok = cJSON_IsString(c) && strcmp(c->valuestring, "FORMATER") == 0;
+    cJSON_Delete(o);
+    if (!ok) return send_error(req, "400 Bad Request", "confirmation missing");
+    esp_err_t err = history_sd_format();
+    if (err != ESP_OK) return send_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    return send_ok(req);
+}
+
+static esp_err_t h_sd_remount(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    history_sd_remount();
+    return send_ok(req);
+}
+
 /* CSV export of a resolution over a time range */
+/* ------------------------------------------------------------ aberrant values */
+
+static esp_err_t h_anomalies(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    char q[32] = "", v[4];
+    httpd_req_get_url_query_str(req, q, sizeof q);
+    if (httpd_query_key_value(q, "rescan", v, sizeof v) == ESP_OK) history_anomalies_scan();
+
+    cJSON *o = cJSON_CreateObject();
+    static const char *RES[] = {"min", "hour", "day"};
+    static const char *KIND[] = {"", "elec", "water"};
+    hist_anomaly_t *an = malloc(48 * sizeof *an);
+    hist_fix_t *fx = malloc(HFIX_MAX * sizeof *fx);
+    hist_linky_event_t ev[HFIX_EVT_MAX];
+    if (!an || !fx) { free(an); free(fx); cJSON_Delete(o); return send_error(req, "500 Internal Server Error", "no memory"); }
+    int n = history_anomalies(an, 48);
+    cJSON *a = cJSON_AddArrayToObject(o, "anomalies");
+    for (int i = 0; i < n; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddNumberToObject(e, "t0", an[i].t0);
+        cJSON_AddNumberToObject(e, "t1", an[i].t1);
+        cJSON_AddStringToObject(e, "kind", KIND[an[i].kind]);
+        cJSON_AddStringToObject(e, "res", RES[an[i].res]);
+        cJSON_AddNumberToObject(e, "value", an[i].value);
+        cJSON_AddNumberToObject(e, "proposed", an[i].proposed);
+        cJSON_AddNumberToObject(e, "limit", an[i].limit);
+        cJSON_AddItemToArray(a, e);
+    }
+    n = history_fixes(fx, HFIX_MAX);
+    a = cJSON_AddArrayToObject(o, "fixes");
+    for (int i = 0; i < n; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddNumberToObject(e, "t0", fx[i].t0);
+        cJSON_AddNumberToObject(e, "t1", fx[i].t1);
+        cJSON_AddStringToObject(e, "kind", KIND[fx[i].kind]);
+        cJSON_AddStringToObject(e, "res", RES[fx[i].res < 3 ? fx[i].res : 0]);
+        cJSON_AddBoolToObject(e, "ignored", fx[i].ignored);
+        cJSON_AddNumberToObject(e, "amount", fx[i].amount);
+        cJSON_AddItemToArray(a, e);
+    }
+    n = history_linky_events(ev, HFIX_EVT_MAX);
+    a = cJSON_AddArrayToObject(o, "linky_events");
+    for (int i = 0; i < n; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddNumberToObject(e, "ts", ev[i].ts);
+        cJSON_AddNumberToObject(e, "from_wh", (double)ev[i].from_wh);
+        cJSON_AddNumberToObject(e, "to_wh", (double)ev[i].to_wh);
+        cJSON_AddItemToArray(a, e);
+    }
+    meter_state_t st;
+    meter_state_get(&st);
+    cJSON_AddNumberToObject(o, "tic_index_rejected", st.tic_idx_rejected);
+    free(an);
+    free(fx);
+    return send_json(req, o);
+}
+
+static uint8_t kind_of(const cJSON *o)
+{
+    const cJSON *k = cJSON_GetObjectItem(o, "kind");
+    if (!cJSON_IsString(k)) return 0;
+    return strcmp(k->valuestring, "elec") == 0 ? HFIX_ELEC : strcmp(k->valuestring, "water") == 0 ? HFIX_WATER : 0;
+}
+
+static double num_of(const cJSON *o, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItem(o, key);
+    return cJSON_IsNumber(v) ? v->valuedouble : -1;
+}
+
+/* body {t0, t1, kind, res, amount} to correct, or {t0, t1, kind, res, ignore:true} */
+static esp_err_t h_anomaly_fix(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = read_json(req);
+    if (!o) return send_error(req, "400 Bad Request", "invalid JSON");
+    double t0 = num_of(o, "t0"), t1 = num_of(o, "t1"), amount = num_of(o, "amount");
+    const char *res_s = cJSON_GetStringValue(cJSON_GetObjectItem(o, "res"));
+    uint8_t res = res_s && !strcmp(res_s, "hour") ? HIST_HOUR : res_s && !strcmp(res_s, "day") ? HIST_DAY : HIST_MIN;
+    bool ignore = cJSON_IsTrue(cJSON_GetObjectItem(o, "ignore"));
+    uint8_t kind = kind_of(o);
+    cJSON_Delete(o);
+    if (t0 < 0 || t1 <= t0 || !kind || (!ignore && (amount <= 0 || amount > 4e9)))
+        return send_error(req, "400 Bad Request", "invalid correction");
+    esp_err_t e = history_fix_add((uint32_t)t0, (uint32_t)t1, kind, res, ignore ? 0 : (uint32_t)amount, ignore);
+    if (e == ESP_ERR_NO_MEM) return send_error(req, "507 Insufficient Storage", "too many corrections");
+    return e == ESP_OK ? send_ok(req) : send_error(req, "400 Bad Request", esp_err_to_name(e));
+}
+
+static esp_err_t h_anomaly_undo(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = read_json(req);
+    if (!o) return send_error(req, "400 Bad Request", "invalid JSON");
+    double t0 = num_of(o, "t0");
+    uint8_t kind = kind_of(o);
+    cJSON_Delete(o);
+    if (t0 < 0 || !kind) return send_error(req, "400 Bad Request", "invalid");
+    return history_fix_remove((uint32_t)t0, kind) == ESP_OK ? send_ok(req) : send_error(req, "404 Not Found", "no such correction");
+}
+
+static esp_err_t h_linky_events_clear(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    history_linky_events_clear();
+    return send_ok(req);
+}
+
 static esp_err_t h_export(httpd_req_t *req)
 {
     if (!guard(req, false)) return ESP_OK;
@@ -494,12 +658,13 @@ static esp_err_t h_export(httpd_req_t *req)
     (void)cnt;
     hist_rec_t *recs = heap_caps_malloc((size_t)cap * sizeof(hist_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!recs) return send_error(req, "503 Service Unavailable", "not enough memory");
-    int n = history_query(res, from, to, recs, (int)cap);
+    int n = history_query_all(res, from, to, recs, (int)cap);
     httpd_resp_set_type(req, "text/csv");
     char disp[64];
     snprintf(disp, sizeof disp, "attachment; filename=\"historique_%s.csv\"", res_s);
     httpd_resp_set_hdr(req, "Content-Disposition", disp);
-    httpd_resp_sendstr_chunk(req, "date;wh;wh_hc;eau_l;papp_moy_va;papp_max_va;iinst_max_a;index_linky_wh;index_eau_l\n");
+    httpd_resp_sendstr_chunk(req, "date;wh;wh_hc;eau_l;papp_moy_va;papp_max_va;iinst_max_a;index_linky_wh;index_eau_l;"
+                                 "tempo_bleu_wh;tempo_blanc_wh;tempo_rouge_wh\n");
     char *out = malloc(4096);
     size_t len = 0;
     for (int i = 0; i < n && out; i++) {
@@ -508,11 +673,12 @@ static esp_err_t h_export(httpd_req_t *req)
         localtime_r(&t, &tm);
         char d[24];
         strftime(d, sizeof d, res == HIST_DAY ? "%Y-%m-%d" : "%Y-%m-%d %H:%M", &tm);
-        len += (size_t)snprintf(out + len, 4096 - len, "%s;%lu;%lu;%lu;%u;%u;%u;%llu;%llu\n", d,
+        len += (size_t)snprintf(out + len, 4096 - len, "%s;%lu;%lu;%lu;%u;%u;%u;%llu;%llu;%lu;%lu;%lu\n", d,
                                 (unsigned long)recs[i].wh, (unsigned long)recs[i].wh_offpeak,
                                 (unsigned long)recs[i].water_l, recs[i].papp_avg, recs[i].papp_max,
                                 recs[i].iinst_max, (unsigned long long)recs[i].linky_total_wh,
-                                (unsigned long long)recs[i].water_index_l);
+                                (unsigned long long)recs[i].water_index_l, recs[i].tempo_daw[0] * 10UL,
+                                recs[i].tempo_daw[1] * 10UL, recs[i].tempo_daw[2] * 10UL);
         if (len > 3900 || i == n - 1) {
             if (httpd_resp_send_chunk(req, out, (ssize_t)len) != ESP_OK) break;
             len = 0;
@@ -596,7 +762,7 @@ esp_err_t web_server_start(void)
     cfg.core_id = 0;
     cfg.task_priority = 5;
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 32;
+    cfg.max_uri_handlers = 40;
     cfg.max_open_sockets = 7;
     cfg.lru_purge_enable = true;
     cfg.recv_wait_timeout = 10;
@@ -624,12 +790,20 @@ esp_err_t web_server_start(void)
         {.uri = "/api/admin/ota", .method = HTTP_POST, .handler = h_ota},
         {.uri = "/api/admin/diag", .method = HTTP_GET, .handler = h_diag},
         {.uri = "/api/admin/export.csv", .method = HTTP_GET, .handler = h_export},
+        {.uri = "/api/admin/system", .method = HTTP_GET, .handler = h_system},
+        {.uri = "/api/admin/sd/format", .method = HTTP_POST, .handler = h_sd_format},
+        {.uri = "/api/admin/sd/remount", .method = HTTP_POST, .handler = h_sd_remount},
+        {.uri = "/api/admin/anomalies", .method = HTTP_GET, .handler = h_anomalies},
+        {.uri = "/api/admin/anomalies/fix", .method = HTTP_POST, .handler = h_anomaly_fix},
+        {.uri = "/api/admin/anomalies/undo", .method = HTTP_POST, .handler = h_anomaly_undo},
+        {.uri = "/api/admin/anomalies/linky_clear", .method = HTTP_POST, .handler = h_linky_events_clear},
         {.uri = "/ws", .method = HTTP_GET, .handler = h_ws, .is_websocket = true},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
         httpd_register_uri_handler(s_server, &routes[i]);
     }
     xTaskCreatePinnedToCore(ws_push_task, "ws_push", 4096, NULL, 4, NULL, 0);
+    sysinfo_start();
     ESP_LOGI(TAG, "web server started on core 0");
     return ESP_OK;
 }

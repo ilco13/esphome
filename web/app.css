@@ -57,3 +57,81 @@ legend { font-weight: 650; padding: 0 6px; }
 .hidden { display: none !important; }
 progress { width: 100%; max-width: 360px; }
 @media (max-width: 640px) { form .row { grid-template-columns: 1fr; } form .row small { grid-column: 1; } }
+
+.gauges { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-bottom: 8px; }
+.gauge { text-align: center; padding: 10px 6px; }
+.gauge svg { width: 110px; height: 110px; display: block; margin: 0 auto; }
+.gauge .g-label { font-weight: 600; margin-top: 4px; }
+.gauge .g-sub { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.bar { height: 10px; border-radius: 5px; background: var(--line); overflow: hidden; }
+.bar > div { height: 100%; border-radius: 5px; background: var(--elec); transition: width .4s; }
+.barrow { display: grid; grid-template-columns: 90px 1fr 210px; gap: 10px; align-items: center; margin: 6px 0;
+          font-size: 13px; font-variant-numeric: tabular-nums; }
+.barrow span:last-child { color: var(--muted); text-align: right; }
+.pill { display: inline-block; padding: 2px 9px; border-radius: 10px; font-size: 12px; font-weight: 600; color: #fff; }
+.pill.ok { background: var(--ok); } .pill.warn { background: var(--warn); } .pill.bad { background: var(--bad); }
+.pill.off { background: var(--muted); }
+
+.split { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--line); margin: 6px 0 3px; }
+.split > div { height: 100%; }
+.splitrow { display: grid; grid-template-columns: 110px 1fr; gap: 4px 12px; align-items: center; margin: 8px 0; }
+.splitrow .txt { grid-column: 2; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pager { display: flex; justify-content: center; align-items: center; gap: 10px; margin-top: 10px; }
+.pager button { border: 1px solid var(--line); background: var(--card); color: var(--fg); padding: 5px 12px;
+                border-radius: 8px; cursor: pointer; font: inherit; }
+.pager button:disabled { opacity: .4; cursor: default; }
+.tempo { display: inline-block; padding: 2px 9px; border-radius: 10px; font-size: 13px; font-weight: 600; }
+.tempo.bleu { background: #2f6fde; color: #fff; } .tempo.blanc { background: #eef0f3; color: #1d2330; border: 1px solid #c9ced6; }
+.tempo.rouge { background: #dc2626; color: #fff; } .tempo.inconnu { background: var(--line); color: var(--muted); }
+
+/* ---- settings page ---- */
+.atabs { display: flex; gap: 4px; flex-wrap: wrap; border-bottom: 1px solid var(--line); margin-bottom: 16px; position: sticky;
+         top: 53px; background: var(--bg); z-index: 1; padding-top: 4px; }
+.atabs button { border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; padding: 10px 14px;
+                border-bottom: 3px solid transparent; cursor: pointer; }
+.atabs button:hover { color: var(--fg); }
+.atabs button.active { color: var(--elec); border-bottom-color: var(--elec); }
+.badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 9px; font-size: 11px; line-height: 18px;
+         text-align: center; color: #fff; background: var(--muted); margin-left: 4px; }
+.badge.bad { background: var(--bad); } .badge.warn { background: var(--warn); }
+section.tab > .card, section.tab > .cols, section.tab > form.card { margin-bottom: 14px; }
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; align-items: start; }
+.cols > .card { margin: 0; }
+.card h3 { margin: 0 0 12px; font-size: 15px; }
+h3 { font-size: 15px; }
+.big { font-size: 34px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.big.water { color: var(--water); } .big .unit { font-size: 16px; color: var(--muted); margin-left: 6px; font-weight: 400; }
+.sub { color: var(--muted); font-size: 13px; }
+.err { color: var(--bad); }
+.unit-in { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.unit-in input[type=number] { max-width: 120px; }
+.unit-in span { color: var(--muted); }
+details { margin: 10px 0; }
+details > summary { cursor: pointer; color: var(--elec); font-weight: 600; padding: 4px 0; user-select: none; }
+details[open] > summary { margin-bottom: 8px; }
+.save { display: flex; align-items: center; gap: 4px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+form.dirty { border-color: var(--warn); }
+form.dirty .save .msg { color: var(--warn); }
+.btn.small { padding: 3px 10px; font-size: 13px; }
+td.actions { white-space: nowrap; } td.actions .btn { margin-left: 4px; }
+tr.suspect td { background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.notice { border-left: 4px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); padding: 10px 14px;
+          border-radius: 6px; margin: 12px 0; }
+.notice ul { margin: 6px 0 8px; padding-left: 18px; }
+.status { margin-bottom: 8px; }
+a.stat { text-decoration: none; color: inherit; display: block; transition: border-color .15s; }
+a.stat:hover { border-color: var(--elec); }
+a.stat .pill { margin: 6px 0 4px; font-size: 13px; }
+hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+
+/* info bubble: <span class="tip" tabindex="0" data-tip="…">i</span> */
+.tip { display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 50%;
+       background: var(--line); color: var(--muted); font: italic 700 11px/1 Georgia, serif; cursor: help; position: relative;
+       margin-left: 5px; vertical-align: 1px; outline: none; }
+.tip:hover, .tip:focus { background: var(--elec); color: #fff; }
+.tip:hover::after, .tip:focus::after { content: attr(data-tip); position: absolute; left: -12px; top: calc(100% + 8px);
+       width: max-content; max-width: min(320px, 80vw); background: var(--fg); color: var(--bg); padding: 9px 11px;
+       border-radius: 8px; font: 400 12.5px/1.45 system-ui, -apple-system, sans-serif; white-space: normal; text-align: left;
+       z-index: 10; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+td .tip:hover::after, td .tip:focus::after { left: auto; right: -12px; }
+td:first-child .tip:hover::after, td:first-child .tip:focus::after { left: -12px; right: auto; }

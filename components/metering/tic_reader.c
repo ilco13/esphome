@@ -26,15 +26,65 @@ static QueueHandle_t s_uart_queue;
 static tic_parser_t s_parser;
 static volatile uint16_t s_timeout_s = 10;
 
+/* Index plausibility filter (core 1). The 6-bit group checksum lets ~1/64 of
+ * corrupted groups through, which can turn "HCHP 012345678" into
+ * "HCHP 912345678". A frame whose indexes moved backwards or faster than the
+ * subscribed power allows keeps the previous indexes. A new baseline (meter
+ * replaced, index reset by Enedis) is accepted once REBASE_FRAMES consecutive
+ * frames agree with each other. */
+#define BOOT_FRAMES   3
+#define REBASE_FRAMES 30
+
+static tic_data_t s_ref, s_cand;
+static bool s_ref_ok;
+static int64_t s_ref_us, s_cand_us;
+static int s_cand_n;
+
 static void on_frame(const tic_data_t *d, bool clean, void *ctx)
 {
     (void)ctx;
     (void)clean;
+    int64_t now = esp_timer_get_time();
+    bool accept = true, rebase = false;
+
+    if (!s_ref_ok || !tic_indexes_plausible(&s_ref, d, (uint32_t)((now - s_ref_us) / 1000))) {
+        if (s_cand_n > 0 && tic_indexes_plausible(&s_cand, d, (uint32_t)((now - s_cand_us) / 1000))) s_cand_n++;
+        else s_cand_n = 1;
+        s_cand = *d;
+        s_cand_us = now;
+        int need = s_ref_ok ? REBASE_FRAMES : BOOT_FRAMES;
+        if (s_cand_n >= need) {
+            rebase = s_ref_ok;
+            if (rebase) ESP_LOGW(TAG, "Linky indexes jumped from %llu to %llu Wh: new baseline accepted",
+                                 (unsigned long long)tic_total_wh(&s_ref), (unsigned long long)tic_total_wh(d));
+            s_cand_n = 0;
+        } else {
+            accept = false;
+        }
+    } else {
+        s_cand_n = 0;
+    }
+    if (accept) {
+        s_ref = *d;
+        s_ref_us = now;
+        s_ref_ok = true;
+    }
+
     meter_state_t *st = meter_state_lock();
-    st->tic = *d;
     st->tic_stats = s_parser.stats;
+    if (!accept && !s_ref_ok) {          /* still waiting for a consistent start */
+        meter_state_unlock();
+        return;
+    }
+    st->tic = *d;
+    if (!accept) {                       /* keep the live values, not the suspicious indexes */
+        memcpy(st->tic.index, s_ref.index, sizeof st->tic.index);
+        st->tic.index_present = s_ref.index_present;
+        st->tic_idx_rejected++;
+    }
+    if (rebase) st->tic_rebase_seq++;
     st->tic_valid = true;
-    st->tic_last_us = esp_timer_get_time();
+    st->tic_last_us = now;
     if (st->tic_lost) {
         st->tic_lost = false;
         st->alarm_seq++;
