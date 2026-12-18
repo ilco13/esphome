@@ -1,0 +1,635 @@
+/*
+ * HTTP server (core 0): static UI (gzipped, embedded), public JSON API,
+ * WebSocket live push, password-protected admin API and OTA upload.
+ */
+#include "web_server.h"
+#include <string.h>
+#include <stdlib.h>
+#include <time.h>
+#include <sys/param.h>
+#include "esp_http_server.h"
+#include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_app_desc.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "esp_heap_caps.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "cJSON.h"
+#include "auth.h"
+#include "app_config.h"
+#include "meter_state.h"
+#include "state_json.h"
+#include "history.h"
+#include "metering.h"
+#include "water_store.h"
+#include "net_eth.h"
+#include "mqtt_pub.h"
+
+static const char *TAG = "web";
+static httpd_handle_t s_server;
+
+/* ------------------------------------------------------------ static files */
+
+#define ASSET(name, sym, type)                                                  \
+    extern const uint8_t sym##_gz_start[] asm("_binary_" #sym "_gz_start");     \
+    extern const uint8_t sym##_gz_end[] asm("_binary_" #sym "_gz_end");
+
+ASSET("index.html", index_html, "text/html")
+ASSET("admin.html", admin_html, "text/html")
+ASSET("app.css", app_css, "text/css")
+ASSET("app.js", app_js, "application/javascript")
+ASSET("admin.js", admin_js, "application/javascript")
+
+typedef struct { const char *uri; const uint8_t *start, *end; const char *type; } asset_t;
+
+static const asset_t ASSETS[] = {
+    {"/", index_html_gz_start, index_html_gz_end, "text/html; charset=utf-8"},
+    {"/index.html", index_html_gz_start, index_html_gz_end, "text/html; charset=utf-8"},
+    {"/admin", admin_html_gz_start, admin_html_gz_end, "text/html; charset=utf-8"},
+    {"/admin.html", admin_html_gz_start, admin_html_gz_end, "text/html; charset=utf-8"},
+    {"/app.css", app_css_gz_start, app_css_gz_end, "text/css"},
+    {"/app.js", app_js_gz_start, app_js_gz_end, "application/javascript"},
+    {"/admin.js", admin_js_gz_start, admin_js_gz_end, "application/javascript"},
+};
+
+static esp_err_t h_static(httpd_req_t *req)
+{
+    const asset_t *a = req->user_ctx;
+    httpd_resp_set_type(req, a->type);
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, (const char *)a->start, a->end - a->start);
+}
+
+/* ------------------------------------------------------------ helpers */
+
+static esp_err_t send_json(httpd_req_t *req, cJSON *o)
+{
+    char *s = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    if (!s) return httpd_resp_send_500(req);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_sendstr(req, s);
+    cJSON_free(s);
+    return err;
+}
+
+static esp_err_t send_error(httpd_req_t *req, const char *status, const char *msg)
+{
+    httpd_resp_set_status(req, status);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "error", msg);
+    return send_json(req, o);
+}
+
+static esp_err_t send_ok(httpd_req_t *req)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "ok", true);
+    return send_json(req, o);
+}
+
+/* Reads a small JSON body (<= 4 KB). Caller deletes. */
+static cJSON *read_json(httpd_req_t *req)
+{
+    if (req->content_len == 0 || req->content_len > 4096) return NULL;
+    char *buf = malloc(req->content_len + 1);
+    if (!buf) return NULL;
+    size_t got = 0;
+    while (got < req->content_len) {
+        int r = httpd_req_recv(req, buf + got, req->content_len - got);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (r <= 0) { free(buf); return NULL; }
+        got += (size_t)r;
+    }
+    buf[got] = 0;
+    cJSON *o = cJSON_Parse(buf);
+    free(buf);
+    return o;
+}
+
+/* Admin guard: valid session, and password already changed (except for allowed endpoints). */
+static bool guard(httpd_req_t *req, bool allow_must_change)
+{
+    if (!auth_request_ok(req)) {
+        send_error(req, "401 Unauthorized", "login required");
+        return false;
+    }
+    if (auth_must_change() && !allow_must_change) {
+        send_error(req, "403 Forbidden", "password change required");
+        return false;
+    }
+    return true;
+}
+
+/* ------------------------------------------------------------ public API */
+
+static esp_err_t h_live(httpd_req_t *req)
+{
+    return send_json(req, state_json_all());
+}
+
+static bool query_u32(const char *q, const char *key, uint32_t *out)
+{
+    char v[16];
+    if (httpd_query_key_value(q, key, v, sizeof v) != ESP_OK) return false;
+    *out = (uint32_t)strtoul(v, NULL, 10);
+    return true;
+}
+
+#define HIST_MAX_POINTS 4000
+
+static esp_err_t h_history(httpd_req_t *req)
+{
+    char q[128] = "", res_s[8] = "hour";
+    httpd_req_get_url_query_str(req, q, sizeof q);
+    httpd_query_key_value(q, "res", res_s, sizeof res_s);
+    hist_res_t res = strcmp(res_s, "min") == 0 ? HIST_MIN : strcmp(res_s, "day") == 0 ? HIST_DAY : HIST_HOUR;
+    uint32_t now = (uint32_t)time(NULL);
+    uint32_t span = res == HIST_MIN ? 48 * 3600 : res == HIST_HOUR ? 30 * 86400 : 366 * 86400;
+    uint32_t from = now - span, to = now + 1;
+    query_u32(q, "from", &from);
+    query_u32(q, "to", &to);
+
+    hist_rec_t *recs = heap_caps_malloc(HIST_MAX_POINTS * sizeof(hist_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!recs) return httpd_resp_send_500(req);
+    int n = history_query(res, from, to, recs, HIST_MAX_POINTS);
+
+    /* stream a compact columnar JSON: {"res":"..","t":[..],"wh":[..],"hc":[..],"l":[..],"pa":[..],"pm":[..]} */
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    char buf[64];
+    snprintf(buf, sizeof buf, "{\"res\":\"%s\",\"n\":%d", res_s, n);
+    httpd_resp_send_chunk(req, buf, HTTPD_RESP_USE_STRLEN);
+    static const char *const cols[] = {"t", "wh", "hc", "l", "pa", "pm", "f"};
+    char *line = malloc(2048);
+    for (size_t c = 0; c < sizeof cols / sizeof cols[0] && line; c++) {
+        size_t len = (size_t)snprintf(line, 2048, ",\"%s\":[", cols[c]);
+        for (int i = 0; i < n; i++) {
+            const hist_rec_t *r = &recs[i];
+            unsigned long v = 0;
+            switch (c) {
+            case 0: v = r->ts; break;
+            case 1: v = r->wh; break;
+            case 2: v = r->wh_offpeak; break;
+            case 3: v = r->water_l; break;
+            case 4: v = r->papp_avg; break;
+            case 5: v = r->papp_max; break;
+            case 6: v = r->flags; break;
+            }
+            len += (size_t)snprintf(line + len, 2048 - len, i ? ",%lu" : "%lu", v);
+            if (len > 1900) {
+                httpd_resp_send_chunk(req, line, (ssize_t)len);
+                len = 0;
+            }
+        }
+        line[len++] = ']';
+        httpd_resp_send_chunk(req, line, (ssize_t)len);
+    }
+    free(line);
+    free(recs);
+    httpd_resp_send_chunk(req, "}", 1);
+    return httpd_resp_send_chunk(req, NULL, 0);
+}
+
+/* ------------------------------------------------------------ session */
+
+static esp_err_t h_login(httpd_req_t *req)
+{
+    cJSON *o = read_json(req);
+    cJSON *pw = o ? cJSON_GetObjectItem(o, "password") : NULL;
+    if (!cJSON_IsString(pw)) {
+        cJSON_Delete(o);
+        return send_error(req, "400 Bad Request", "password missing");
+    }
+    char token[65];
+    int retry = 0;
+    auth_result_t r = auth_login(pw->valuestring, token, &retry);
+    cJSON_Delete(o);
+    if (r == AUTH_LOCKED) {
+        char ra[8];
+        snprintf(ra, sizeof ra, "%d", retry);
+        httpd_resp_set_hdr(req, "Retry-After", ra);
+        return send_error(req, "429 Too Many Requests", "too many attempts, retry later");
+    }
+    if (r != AUTH_OK) return send_error(req, "401 Unauthorized", "wrong password");
+    char cookie[128];
+    snprintf(cookie, sizeof cookie, "sid=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800", token);
+    httpd_resp_set_hdr(req, "Set-Cookie", cookie);
+    cJSON *res = cJSON_CreateObject();
+    cJSON_AddBoolToObject(res, "ok", true);
+    cJSON_AddBoolToObject(res, "must_change", auth_must_change());
+    return send_json(req, res);
+}
+
+static esp_err_t h_logout(httpd_req_t *req)
+{
+    char token[80];
+    size_t len = sizeof token;
+    if (httpd_req_get_cookie_val(req, "sid", token, &len) == ESP_OK) auth_logout(token);
+    httpd_resp_set_hdr(req, "Set-Cookie", "sid=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0");
+    return send_ok(req);
+}
+
+static esp_err_t h_session(httpd_req_t *req)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddBoolToObject(o, "logged_in", auth_request_ok(req));
+    cJSON_AddBoolToObject(o, "must_change", auth_must_change());
+    return send_json(req, o);
+}
+
+/* ------------------------------------------------------------ admin API */
+
+static esp_err_t h_password(httpd_req_t *req)
+{
+    if (!guard(req, true)) return ESP_OK;
+    cJSON *o = read_json(req);
+    cJSON *old = o ? cJSON_GetObjectItem(o, "old") : NULL;
+    cJSON *nw = o ? cJSON_GetObjectItem(o, "new") : NULL;
+    esp_err_t ret;
+    if (!cJSON_IsString(old) || !cJSON_IsString(nw)) ret = send_error(req, "400 Bad Request", "old/new missing");
+    else if (!auth_verify_password(old->valuestring)) ret = send_error(req, "403 Forbidden", "current password is wrong");
+    else if (strlen(nw->valuestring) < 8 || strlen(nw->valuestring) > 64) ret = send_error(req, "400 Bad Request", "8 to 64 characters");
+    else if (auth_set_password(nw->valuestring) != ESP_OK) ret = send_error(req, "500 Internal Server Error", "save failed");
+    else ret = send_ok(req);
+    cJSON_Delete(o);
+    return ret;
+}
+
+static esp_err_t h_config_get(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    app_config_t c;
+    app_config_get(&c);
+    char *s = app_config_to_json(&c, false);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    esp_err_t err = httpd_resp_sendstr(req, s);
+    cJSON_free(s);
+    return err;
+}
+
+static esp_err_t h_config_post(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = read_json(req);
+    if (!o) return send_error(req, "400 Bad Request", "invalid JSON");
+    /* an empty mqtt_pass means "unchanged" */
+    cJSON *pw = cJSON_GetObjectItem(o, "mqtt_pass");
+    if (cJSON_IsString(pw) && pw->valuestring[0] == 0) cJSON_DeleteItemFromObject(o, "mqtt_pass");
+    char *s = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    app_config_t c, before;
+    app_config_get(&c);
+    before = c;
+    esp_err_t err = app_config_from_json(&c, s);
+    cJSON_free(s);
+    if (err != ESP_OK) return send_error(req, "400 Bad Request", "invalid value");
+    if (app_config_set(&c) != ESP_OK) return send_error(req, "500 Internal Server Error", "save failed");
+    bool reboot = before.dhcp != c.dhcp || strcmp(before.ip, c.ip) || strcmp(before.netmask, c.netmask) ||
+                  strcmp(before.gateway, c.gateway) || strcmp(before.dns, c.dns) ||
+                  strcmp(before.hostname, c.hostname) || strcmp(before.ntp_server, c.ntp_server) ||
+                  strcmp(before.tz, c.tz);
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", true);
+    cJSON_AddBoolToObject(r, "reboot_required", reboot);
+    return send_json(req, r);
+}
+
+static esp_err_t h_water_index(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = read_json(req);
+    cJSON *m3 = o ? cJSON_GetObjectItem(o, "m3") : NULL;
+    cJSON *l = o ? cJSON_GetObjectItem(o, "liters") : NULL;
+    double liters = -1;
+    if (cJSON_IsNumber(l)) liters = l->valuedouble;
+    else if (cJSON_IsNumber(m3)) liters = m3->valuedouble * 1000.0;
+    cJSON_Delete(o);
+    if (liters < 0 || liters > 1e11) return send_error(req, "400 Bad Request", "invalid index");
+    if (water_meter_set_index((uint64_t)(liters + 0.5)) != ESP_OK)
+        return send_error(req, "500 Internal Server Error", "save failed");
+    return send_ok(req);
+}
+
+static esp_err_t h_water_log(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    water_correction_t log[WATER_LOG_MAX];
+    int n = water_store_get_log(log, WATER_LOG_MAX);
+    cJSON *a = cJSON_CreateArray();
+    for (int i = 0; i < n; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddNumberToObject(e, "ts", (double)log[i].ts);
+        cJSON_AddNumberToObject(e, "old_l", (double)log[i].old_l);
+        cJSON_AddNumberToObject(e, "new_l", (double)log[i].new_l);
+        cJSON_AddItemToArray(a, e);
+    }
+    return send_json(req, a);
+}
+
+static esp_err_t h_leak_ack(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    water_meter_ack_leak();
+    return send_ok(req);
+}
+
+static void reboot_task(void *arg)
+{
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    water_meter_save_now();
+    esp_restart();
+}
+
+static void schedule_reboot(void)
+{
+    xTaskCreatePinnedToCore(reboot_task, "reboot", 3072, NULL, 5, NULL, 0);
+}
+
+static esp_err_t h_reboot(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    send_ok(req);
+    schedule_reboot();
+    return ESP_OK;
+}
+
+static esp_err_t h_ota(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (!part) return send_error(req, "500 Internal Server Error", "no OTA partition");
+    if (req->content_len < 1024 || req->content_len > part->size)
+        return send_error(req, "400 Bad Request", "invalid image size");
+
+    esp_ota_handle_t h;
+    /* sequential writes: sectors are erased as they are written, so the
+     * metering core is never blocked by one long erase */
+    esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h);
+    if (err != ESP_OK) return send_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    ESP_LOGI(TAG, "OTA: %u bytes -> %s", (unsigned)req->content_len, part->label);
+
+    char *buf = malloc(4096);
+    size_t left = req->content_len;
+    while (left > 0 && buf) {
+        int r = httpd_req_recv(req, buf, MIN(left, 4096));
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (r <= 0) { err = ESP_FAIL; break; }
+        err = esp_ota_write(h, buf, (size_t)r);
+        if (err != ESP_OK) break;
+        left -= (size_t)r;
+    }
+    free(buf);
+    if (!buf || err != ESP_OK || left) {
+        esp_ota_abort(h);
+        return send_error(req, "500 Internal Server Error", "upload failed");
+    }
+    err = esp_ota_end(h);
+    if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
+    if (err != ESP_OK) {
+        return send_error(req, "400 Bad Request",
+                          err == ESP_ERR_OTA_VALIDATE_FAILED ? "invalid firmware image" : esp_err_to_name(err));
+    }
+    ESP_LOGI(TAG, "OTA done, rebooting");
+    send_ok(req);
+    schedule_reboot();
+    return ESP_OK;
+}
+
+static esp_err_t h_diag(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = cJSON_CreateObject();
+    const esp_app_desc_t *app = esp_app_get_description();
+    cJSON_AddStringToObject(o, "version", app->version);
+    cJSON_AddStringToObject(o, "idf", app->idf_ver);
+    cJSON_AddStringToObject(o, "build", app->date);
+    cJSON_AddStringToObject(o, "partition", esp_ota_get_running_partition()->label);
+    cJSON_AddNumberToObject(o, "uptime_s", (double)(esp_timer_get_time() / 1000000));
+    cJSON_AddNumberToObject(o, "reset_reason", esp_reset_reason());
+    cJSON_AddNumberToObject(o, "heap_internal_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(o, "heap_internal_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
+    cJSON_AddNumberToObject(o, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
+    char ip[16], mac[18];
+    net_get_ip(ip, sizeof ip);
+    net_get_mac(mac, sizeof mac);
+    cJSON_AddStringToObject(o, "ip", ip);
+    cJSON_AddStringToObject(o, "mac", mac);
+    cJSON_AddBoolToObject(o, "time_valid", net_time_valid());
+    cJSON_AddBoolToObject(o, "mqtt_connected", mqtt_pub_connected());
+    cJSON_AddBoolToObject(o, "sd", history_sd_present());
+
+    meter_state_t st;
+    meter_state_get(&st);
+    cJSON *t = cJSON_AddObjectToObject(o, "tic");
+    cJSON_AddNumberToObject(t, "frames_ok", st.tic_stats.frames_ok);
+    cJSON_AddNumberToObject(t, "frames_bad", st.tic_stats.frames_bad);
+    cJSON_AddNumberToObject(t, "frames_aborted", st.tic_stats.frames_aborted);
+    cJSON_AddNumberToObject(t, "groups_ok", st.tic_stats.groups_ok);
+    cJSON_AddNumberToObject(t, "groups_bad", st.tic_stats.groups_bad);
+    cJSON *w = cJSON_AddObjectToObject(o, "water");
+    cJSON_AddNumberToObject(w, "pulses_boot", st.pulses_boot);
+    cJSON_AddNumberToObject(w, "rejected", st.pulses_rejected);
+
+    cJSON *h = cJSON_AddArrayToObject(o, "history");
+    static const char *const names[] = {"min", "hour", "day"};
+    for (int i = 0; i < HIST_RING_COUNT; i++) {
+        uint32_t cnt, cap;
+        history_ring_info((hist_res_t)i, &cnt, &cap);
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddStringToObject(e, "ring", names[i]);
+        cJSON_AddNumberToObject(e, "count", cnt);
+        cJSON_AddNumberToObject(e, "capacity", cap);
+        cJSON_AddItemToArray(h, e);
+    }
+
+#if CONFIG_FREERTOS_USE_TRACE_FACILITY
+    UBaseType_t nt = uxTaskGetNumberOfTasks() + 4;
+    TaskStatus_t *ts = malloc(nt * sizeof(TaskStatus_t));
+    configRUN_TIME_COUNTER_TYPE total = 0;
+    if (ts) {
+        nt = uxTaskGetSystemState(ts, nt, &total);
+        cJSON *a = cJSON_AddArrayToObject(o, "tasks");
+        for (UBaseType_t i = 0; i < nt; i++) {
+            cJSON *e = cJSON_CreateObject();
+            cJSON_AddStringToObject(e, "name", ts[i].pcTaskName);
+            cJSON_AddNumberToObject(e, "prio", ts[i].uxCurrentPriority);
+#if CONFIG_FREERTOS_VTASKLIST_INCLUDE_COREID
+            cJSON_AddNumberToObject(e, "core", ts[i].xCoreID == tskNO_AFFINITY ? -1 : (int)ts[i].xCoreID);
+#endif
+            cJSON_AddNumberToObject(e, "stack_free", ts[i].usStackHighWaterMark);
+#if CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS
+            /* total counts all cores: CPU % of one core = 100 * 2 * runtime / total */
+            cJSON_AddNumberToObject(e, "cpu_pct",
+                                    total ? (double)((int)(2000.0 * ts[i].ulRunTimeCounter / total)) / 10.0 : 0);
+#endif
+            cJSON_AddItemToArray(a, e);
+        }
+        free(ts);
+    }
+#endif
+    return send_json(req, o);
+}
+
+/* CSV export of a resolution over a time range */
+static esp_err_t h_export(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    char q[96] = "", res_s[8] = "hour";
+    httpd_req_get_url_query_str(req, q, sizeof q);
+    httpd_query_key_value(q, "res", res_s, sizeof res_s);
+    hist_res_t res = strcmp(res_s, "min") == 0 ? HIST_MIN : strcmp(res_s, "day") == 0 ? HIST_DAY : HIST_HOUR;
+    uint32_t from = 0, to = UINT32_MAX;
+    query_u32(q, "from", &from);
+    query_u32(q, "to", &to);
+
+    /* the whole range fits in PSRAM (largest ring: 131072 x 64 B = 8 MB) */
+    uint32_t cnt, cap;
+    history_ring_info(res, &cnt, &cap);
+    (void)cnt;
+    hist_rec_t *recs = heap_caps_malloc((size_t)cap * sizeof(hist_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!recs) return send_error(req, "503 Service Unavailable", "not enough memory");
+    int n = history_query(res, from, to, recs, (int)cap);
+    httpd_resp_set_type(req, "text/csv");
+    char disp[64];
+    snprintf(disp, sizeof disp, "attachment; filename=\"historique_%s.csv\"", res_s);
+    httpd_resp_set_hdr(req, "Content-Disposition", disp);
+    httpd_resp_sendstr_chunk(req, "date;wh;wh_hc;eau_l;papp_moy_va;papp_max_va;iinst_max_a;index_linky_wh;index_eau_l\n");
+    char *out = malloc(4096);
+    size_t len = 0;
+    for (int i = 0; i < n && out; i++) {
+        time_t t = recs[i].ts;
+        struct tm tm;
+        localtime_r(&t, &tm);
+        char d[24];
+        strftime(d, sizeof d, res == HIST_DAY ? "%Y-%m-%d" : "%Y-%m-%d %H:%M", &tm);
+        len += (size_t)snprintf(out + len, 4096 - len, "%s;%lu;%lu;%lu;%u;%u;%u;%llu;%llu\n", d,
+                                (unsigned long)recs[i].wh, (unsigned long)recs[i].wh_offpeak,
+                                (unsigned long)recs[i].water_l, recs[i].papp_avg, recs[i].papp_max,
+                                recs[i].iinst_max, (unsigned long long)recs[i].linky_total_wh,
+                                (unsigned long long)recs[i].water_index_l);
+        if (len > 3900 || i == n - 1) {
+            if (httpd_resp_send_chunk(req, out, (ssize_t)len) != ESP_OK) break;
+            len = 0;
+        }
+    }
+    free(out);
+    free(recs);
+    return httpd_resp_sendstr_chunk(req, NULL);
+}
+
+/* ------------------------------------------------------------ WebSocket */
+
+static esp_err_t h_ws(httpd_req_t *req)
+{
+    if (req->method == HTTP_GET) return ESP_OK;     /* handshake */
+    /* clients do not send anything useful: read and drop */
+    httpd_ws_frame_t f = {0};
+    esp_err_t err = httpd_ws_recv_frame(req, &f, 0);
+    if (err != ESP_OK || f.len == 0 || f.len > 256) return err;
+    uint8_t buf[257];
+    f.payload = buf;
+    return httpd_ws_recv_frame(req, &f, f.len);
+}
+
+typedef struct { char *json; size_t len; } ws_job_t;
+
+static void ws_send_all(void *arg)
+{
+    ws_job_t *job = arg;
+    int fds[CONFIG_LWIP_MAX_SOCKETS];
+    size_t n = sizeof fds / sizeof fds[0];
+    if (httpd_get_client_list(s_server, &n, fds) == ESP_OK) {
+        httpd_ws_frame_t f = {.type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)job->json, .len = job->len};
+        for (size_t i = 0; i < n; i++) {
+            if (httpd_ws_get_fd_info(s_server, fds[i]) == HTTPD_WS_CLIENT_WEBSOCKET) {
+                httpd_ws_send_frame_async(s_server, fds[i], &f);
+            }
+        }
+    }
+    cJSON_free(job->json);
+    free(job);
+}
+
+static bool ws_has_clients(void)
+{
+    int fds[CONFIG_LWIP_MAX_SOCKETS];
+    size_t n = sizeof fds / sizeof fds[0];
+    if (httpd_get_client_list(s_server, &n, fds) != ESP_OK) return false;
+    for (size_t i = 0; i < n; i++) {
+        if (httpd_ws_get_fd_info(s_server, fds[i]) == HTTPD_WS_CLIENT_WEBSOCKET) return true;
+    }
+    return false;
+}
+
+static void ws_push_task(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        if (!s_server || !ws_has_clients()) continue;
+        ws_job_t *job = malloc(sizeof *job);
+        if (!job) continue;
+        cJSON *o = state_json_all();
+        job->json = cJSON_PrintUnformatted(o);
+        cJSON_Delete(o);
+        if (!job->json) { free(job); continue; }
+        job->len = strlen(job->json);
+        if (httpd_queue_work(s_server, ws_send_all, job) != ESP_OK) {
+            cJSON_free(job->json);
+            free(job);
+        }
+    }
+}
+
+/* ------------------------------------------------------------ start */
+
+esp_err_t web_server_start(void)
+{
+    ESP_ERROR_CHECK(auth_init());
+    httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.core_id = 0;
+    cfg.task_priority = 5;
+    cfg.stack_size = 8192;
+    cfg.max_uri_handlers = 32;
+    cfg.max_open_sockets = 7;
+    cfg.lru_purge_enable = true;
+    cfg.recv_wait_timeout = 10;
+    cfg.send_wait_timeout = 10;
+    esp_err_t err = httpd_start(&s_server, &cfg);
+    if (err != ESP_OK) return err;
+
+    for (size_t i = 0; i < sizeof ASSETS / sizeof ASSETS[0]; i++) {
+        httpd_uri_t u = {.uri = ASSETS[i].uri, .method = HTTP_GET, .handler = h_static, .user_ctx = (void *)&ASSETS[i]};
+        httpd_register_uri_handler(s_server, &u);
+    }
+    const httpd_uri_t routes[] = {
+        {.uri = "/api/live", .method = HTTP_GET, .handler = h_live},
+        {.uri = "/api/history", .method = HTTP_GET, .handler = h_history},
+        {.uri = "/api/login", .method = HTTP_POST, .handler = h_login},
+        {.uri = "/api/logout", .method = HTTP_POST, .handler = h_logout},
+        {.uri = "/api/session", .method = HTTP_GET, .handler = h_session},
+        {.uri = "/api/admin/password", .method = HTTP_POST, .handler = h_password},
+        {.uri = "/api/admin/config", .method = HTTP_GET, .handler = h_config_get},
+        {.uri = "/api/admin/config", .method = HTTP_POST, .handler = h_config_post},
+        {.uri = "/api/admin/water/index", .method = HTTP_POST, .handler = h_water_index},
+        {.uri = "/api/admin/water/log", .method = HTTP_GET, .handler = h_water_log},
+        {.uri = "/api/admin/leak/ack", .method = HTTP_POST, .handler = h_leak_ack},
+        {.uri = "/api/admin/reboot", .method = HTTP_POST, .handler = h_reboot},
+        {.uri = "/api/admin/ota", .method = HTTP_POST, .handler = h_ota},
+        {.uri = "/api/admin/diag", .method = HTTP_GET, .handler = h_diag},
+        {.uri = "/api/admin/export.csv", .method = HTTP_GET, .handler = h_export},
+        {.uri = "/ws", .method = HTTP_GET, .handler = h_ws, .is_websocket = true},
+    };
+    for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
+        httpd_register_uri_handler(s_server, &routes[i]);
+    }
+    xTaskCreatePinnedToCore(ws_push_task, "ws_push", 4096, NULL, 4, NULL, 0);
+    ESP_LOGI(TAG, "web server started on core 0");
+    return ESP_OK;
+}

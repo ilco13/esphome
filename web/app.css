@@ -1,0 +1,59 @@
+:root {
+  --bg: #f4f5f7; --card: #fff; --fg: #1d2330; --muted: #6b7280; --line: #e3e6eb;
+  --elec: #2f6fde; --elec2: #8db1f0; --water: #0e9f8a; --warn: #d97706; --bad: #dc2626; --ok: #16a34a;
+  --radius: 12px;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #11151c; --card: #1a2029; --fg: #e6e9ef; --muted: #9aa3b2; --line: #2a323e;
+          --elec: #5b8ff0; --elec2: #2f4f88; --water: #2cc5ad; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+       background: var(--bg); color: var(--fg); }
+header { display: flex; align-items: center; gap: 12px; padding: 12px 20px; background: var(--card);
+         border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 2; }
+header h1 { font-size: 18px; margin: 0; flex: 1; }
+header a { color: var(--muted); text-decoration: none; }
+main { max-width: 1200px; margin: 0 auto; padding: 16px; }
+.dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); display: inline-block; }
+.dot.ok { background: var(--ok); } .dot.bad { background: var(--bad); }
+.banner { padding: 12px 16px; border-radius: var(--radius); margin-bottom: 12px; font-weight: 600;
+          background: var(--bad); color: #fff; display: none; }
+.banner.warn { background: var(--warn); }
+.banner.show { display: block; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; }
+.tile .label { color: var(--muted); font-size: 13px; }
+.tile .value { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tile .unit { font-size: 14px; color: var(--muted); margin-left: 4px; font-weight: 400; }
+.tile .sub { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+.tile.elec .value { color: var(--elec); } .tile.water .value { color: var(--water); }
+h2 { font-size: 16px; margin: 24px 0 10px; }
+.tabs { display: flex; gap: 6px; margin-bottom: 10px; flex-wrap: wrap; }
+.tabs button, .btn { border: 1px solid var(--line); background: var(--card); color: var(--fg);
+       padding: 7px 14px; border-radius: 8px; cursor: pointer; font: inherit; }
+.tabs button.active, .btn.primary { background: var(--elec); border-color: var(--elec); color: #fff; }
+.btn.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
+.btn:disabled { opacity: .5; cursor: default; }
+.chart { position: relative; height: 260px; margin-bottom: 12px; }
+.chart canvas { width: 100%; height: 100%; display: block; }
+.chart .tip { position: absolute; pointer-events: none; background: var(--fg); color: var(--bg);
+              padding: 6px 8px; border-radius: 6px; font-size: 12px; white-space: nowrap; display: none; }
+.chart-title { font-size: 13px; color: var(--muted); margin: 4px 0; display: flex; gap: 14px; flex-wrap: wrap; }
+.chart-title i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+form .row { display: grid; grid-template-columns: 240px 1fr; gap: 8px 14px; align-items: center; margin-bottom: 8px; }
+form .row small { grid-column: 2; color: var(--muted); margin-top: -4px; }
+input, select { font: inherit; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line);
+                background: var(--bg); color: var(--fg); width: 100%; max-width: 360px; }
+input[type=checkbox] { width: auto; }
+fieldset { border: 1px solid var(--line); border-radius: var(--radius); padding: 14px 16px; margin: 0 0 14px; background: var(--card); }
+legend { font-weight: 650; padding: 0 6px; }
+.msg { margin-left: 10px; color: var(--muted); }
+.msg.err { color: var(--bad); } .msg.ok { color: var(--ok); }
+.hidden { display: none !important; }
+progress { width: 100%; max-width: 360px; }
+@media (max-width: 640px) { form .row { grid-template-columns: 1fr; } form .row small { grid-column: 1; } }

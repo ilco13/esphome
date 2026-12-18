@@ -1,0 +1,39 @@
+menu "Linky / Eau - App pins"
+
+    config APP_TIC_RX_GPIO
+        int "TIC RX GPIO (EthTInfo UEXT pin 4)"
+        default 21
+    config APP_LED_GPIO
+        int "RGB status LED data GPIO (EthTInfo UEXT pin 10), -1 = none"
+        default 20
+    config APP_PULSE_GPIO
+        int "Water pulse input GPIO"
+        default 22
+    config APP_TAMPER_GPIO
+        int "IZAR alarm / tamper input GPIO, -1 = none"
+        default 23
+    config APP_RESET_BUTTON_GPIO
+        int "Factory reset button GPIO (BOOT button), held 10 s at power-on"
+        default 35
+
+    config APP_ETH_PHY_ADDR
+        int "Ethernet PHY address"
+        default 1
+    config APP_ETH_PHY_RST_GPIO
+        int "Ethernet PHY reset GPIO"
+        default 51
+    config APP_ETH_MDC_GPIO
+        int "Ethernet MDC GPIO"
+        default 31
+    config APP_ETH_MDIO_GPIO
+        int "Ethernet MDIO GPIO"
+        default 52
+
+    config APP_SD_ENABLE
+        bool "Use the onboard microSD slot for CSV export"
+        default y
+    config APP_SD_LDO_CHAN
+        int "On-chip LDO channel powering the SD slot (-1 = none)"
+        default 4
+        depends on APP_SD_ENABLE
+endmenu

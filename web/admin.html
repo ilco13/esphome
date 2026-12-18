@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Réglages – Linky &amp; eau</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <h1>Réglages</h1>
+  <a href="/">← Tableau de bord</a>
+  <button id="logout" class="btn hidden">Déconnexion</button>
+</header>
+<main>
+
+<!-- login -->
+<form id="f_login" class="card hidden" style="max-width:420px">
+  <h2 style="margin-top:0">Connexion</h2>
+  <div class="row"><label for="pw">Mot de passe administrateur</label>
+    <input id="pw" type="password" autocomplete="current-password" required></div>
+  <button class="btn primary">Se connecter</button><span class="msg" id="m_login"></span>
+</form>
+
+<!-- password -->
+<form id="f_pass" class="hidden">
+  <fieldset><legend>Mot de passe administrateur</legend>
+    <p id="must_change" class="hidden"><b>Premier démarrage : choisissez un nouveau mot de passe avant de continuer.</b></p>
+    <div class="row"><label>Mot de passe actuel</label><input id="pw_old" type="password" autocomplete="current-password" required></div>
+    <div class="row"><label>Nouveau mot de passe</label><input id="pw_new" type="password" autocomplete="new-password" minlength="8" maxlength="64" required>
+      <small>8 caractères minimum</small></div>
+    <div class="row"><label>Confirmation</label><input id="pw_new2" type="password" autocomplete="new-password" required></div>
+    <button class="btn primary">Changer le mot de passe</button><span class="msg" id="m_pass"></span>
+  </fieldset>
+</form>
+
+<div id="admin" class="hidden">
+
+  <fieldset><legend>Compteur d'eau – index</legend>
+    <p>Index actuel : <b id="w_index">–</b> m³ · <span id="w_info"></span></p>
+    <form id="f_index">
+      <div class="row"><label for="new_index">Nouvel index (lu sur le compteur)</label>
+        <input id="new_index" type="number" step="0.001" min="0" placeholder="ex. 1234.567" required>
+        <small>En m³, 3 décimales (1 décimale = 100 L). Les chiffres noirs sont les m³, les rouges les litres.</small></div>
+      <button class="btn primary">Corriger l'index</button><span class="msg" id="m_index"></span>
+    </form>
+    <h3>Historique des corrections</h3>
+    <table id="w_log"></table>
+  </fieldset>
+
+  <fieldset><legend>Alarme fuite</legend>
+    <p id="leak_state">–</p>
+    <button class="btn" id="b_ack">Acquitter l'alarme</button><span class="msg" id="m_ack"></span>
+  </fieldset>
+
+  <form id="f_cfg">
+    <fieldset><legend>Eau – détection de fuite</legend>
+      <div class="row"><label>Mode absence</label><input type="checkbox" name="absence_mode">
+        <small>Toute consommation déclenche une alarme</small></div>
+      <div class="row"><label>Débit continu (min)</label><input type="number" name="leak_continuous_min" min="0" max="1440">
+        <small>Alarme si l'eau coule sans interruption plus longtemps ; 0 = désactivé</small></div>
+      <div class="row"><label>Fenêtre de nuit (début h)</label><input type="number" name="leak_night_start_h" min="0" max="23"></div>
+      <div class="row"><label>Fenêtre de nuit (fin h)</label><input type="number" name="leak_night_end_h" min="0" max="23"></div>
+      <div class="row"><label>Maximum la nuit (L)</label><input type="number" name="leak_night_max_l" min="0" max="10000">
+        <small>0 = désactivé</small></div>
+    </fieldset>
+
+    <fieldset><legend>Eau – entrée impulsions</legend>
+      <div class="row"><label>Litres par impulsion</label><input type="number" name="liters_per_pulse" min="1" max="1000"></div>
+      <div class="row"><label>Impulsion active à l'état bas</label><input type="checkbox" name="pulse_active_low">
+        <small>Coché pour l'IZAR PULSE (collecteur ouvert) et l'optocoupleur recommandé</small></div>
+      <div class="row"><label>Durée min. active (ms)</label><input type="number" name="pulse_min_low_ms" min="1" max="1000"></div>
+      <div class="row"><label>Durée min. repos (ms)</label><input type="number" name="pulse_min_high_ms" min="1" max="1000"></div>
+      <div class="row"><label>Fréquence max. (impulsions/s)</label><input type="number" name="pulse_max_rate" min="0" max="50" step="0.1">
+        <small>Au-delà, l'impulsion est rejetée comme parasite ; 0 = pas de limite</small></div>
+      <div class="row"><label>Alarme IZAR (fil d'alarme câblé)</label><input type="checkbox" name="tamper_enabled"></div>
+      <div class="row"><label>Alarme active à l'état bas</label><input type="checkbox" name="tamper_active_low"></div>
+    </fieldset>
+
+    <fieldset><legend>Linky</legend>
+      <div class="row"><label>Inverser la ligne TIC</label><input type="checkbox" name="tic_inverted">
+        <small>Normalement décoché avec le shield EthTInfo</small></div>
+      <div class="row"><label>Alarme « Linky perdu » après (s)</label><input type="number" name="tic_timeout_s" min="2" max="3600"></div>
+    </fieldset>
+
+    <fieldset><legend>MQTT</legend>
+      <div class="row"><label>Activé</label><input type="checkbox" name="mqtt_enabled"></div>
+      <div class="row"><label>Broker</label><input name="mqtt_uri" placeholder="mqtt://192.168.1.10:1883" maxlength="127"></div>
+      <div class="row"><label>Utilisateur</label><input name="mqtt_user" maxlength="63" autocomplete="off"></div>
+      <div class="row"><label>Mot de passe</label><input name="mqtt_pass" type="password" maxlength="63" autocomplete="new-password">
+        <small id="mqtt_pass_hint">Laisser vide pour ne pas changer</small></div>
+      <div class="row"><label>Topic de base</label><input name="mqtt_base" maxlength="63"></div>
+      <div class="row"><label>Client ID</label><input name="mqtt_client_id" maxlength="31"></div>
+      <div class="row"><label>Intervalle de publication (s)</label><input type="number" name="mqtt_interval_s" min="1" max="3600"></div>
+    </fieldset>
+
+    <fieldset><legend>Réseau et heure</legend>
+      <div class="row"><label>Nom d'hôte</label><input name="hostname" maxlength="31"><small>Accessible via http://&lt;nom&gt;.local</small></div>
+      <div class="row"><label>DHCP</label><input type="checkbox" name="dhcp"></div>
+      <div class="row"><label>Adresse IP</label><input name="ip" maxlength="15"></div>
+      <div class="row"><label>Masque</label><input name="netmask" maxlength="15"></div>
+      <div class="row"><label>Passerelle</label><input name="gateway" maxlength="15"></div>
+      <div class="row"><label>DNS</label><input name="dns" maxlength="15"></div>
+      <div class="row"><label>Serveur NTP</label><input name="ntp_server" maxlength="63"></div>
+      <div class="row"><label>Fuseau (POSIX)</label><input name="tz" maxlength="47"></div>
+    </fieldset>
+
+    <fieldset><legend>Stockage</legend>
+      <div class="row"><label>Export CSV sur carte microSD</label><input type="checkbox" name="sd_export"></div>
+      <p>Télécharger l'historique (CSV) :
+        <a href="/api/admin/export.csv?res=day">par jour</a> ·
+        <a href="/api/admin/export.csv?res=hour">par heure</a> ·
+        <a href="/api/admin/export.csv?res=min">par minute</a></p>
+    </fieldset>
+
+    <p style="position:sticky;bottom:0;background:var(--bg);padding:10px 0;margin:0">
+      <button class="btn primary">Enregistrer les réglages</button><span class="msg" id="m_cfg"></span></p>
+  </form>
+
+  <div id="pass_slot"></div>
+
+  <fieldset><legend>Mise à jour du firmware</legend>
+    <input type="file" id="ota_file" accept=".bin">
+    <button class="btn primary" id="b_ota">Envoyer</button>
+    <progress id="ota_prog" value="0" max="100" class="hidden"></progress><span class="msg" id="m_ota"></span>
+    <p><small>Fichier <code>build/linky_eau.bin</code>. En cas d'échec au démarrage, l'ancienne version est restaurée automatiquement.</small></p>
+    <button class="btn danger" id="b_reboot">Redémarrer</button>
+  </fieldset>
+
+  <fieldset><legend>Diagnostic</legend>
+    <div id="diag">–</div>
+    <button class="btn" id="b_diag">Actualiser</button>
+  </fieldset>
+</div>
+</main>
+<script src="/app.js"></script>
+<script src="/admin.js"></script>
+</body>
+</html>

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Linky &amp; eau</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <span id="conn" class="dot" title="Connexion temps réel"></span>
+  <h1>Linky &amp; compteur d'eau</h1>
+  <span id="clock" class="sub"></span>
+  <a href="/admin">Réglages&nbsp;⚙</a>
+</header>
+<main>
+  <div id="alarm" class="banner"></div>
+  <div id="ticwarn" class="banner warn">Linky : aucune trame reçue (vérifiez le câble TIC)</div>
+
+  <h2>Électricité</h2>
+  <div class="grid">
+    <div class="card tile elec"><div class="label">Puissance apparente</div>
+      <div class="value"><span id="papp">–</span><span class="unit">VA</span></div>
+      <div class="sub" id="iinst">–</div></div>
+    <div class="card tile elec"><div class="label">Période tarifaire</div>
+      <div class="value" id="ptec">–</div>
+      <div class="sub" id="optarif">–</div></div>
+    <div class="card tile elec"><div class="label">Aujourd'hui</div>
+      <div class="value"><span id="l_today">–</span><span class="unit">kWh</span></div>
+      <div class="sub" id="l_today_hc">–</div></div>
+    <div class="card tile elec"><div class="label">Ce mois</div>
+      <div class="value"><span id="l_month">–</span><span class="unit">kWh</span></div>
+      <div class="sub" id="l_year">–</div></div>
+    <div class="card tile elec"><div class="label">Index</div>
+      <div class="sub" id="indexes">–</div></div>
+  </div>
+
+  <h2>Eau</h2>
+  <div class="grid">
+    <div class="card tile water"><div class="label">Index compteur</div>
+      <div class="value"><span id="w_index">–</span><span class="unit">m³</span></div>
+      <div class="sub" id="w_last">–</div></div>
+    <div class="card tile water"><div class="label">Débit</div>
+      <div class="value"><span id="w_flow">–</span><span class="unit">L/min</span></div></div>
+    <div class="card tile water"><div class="label">Aujourd'hui</div>
+      <div class="value"><span id="w_today">–</span><span class="unit">L</span></div></div>
+    <div class="card tile water"><div class="label">Ce mois</div>
+      <div class="value"><span id="w_month">–</span><span class="unit">m³</span></div>
+      <div class="sub" id="w_year">–</div></div>
+  </div>
+
+  <h2>Historique</h2>
+  <div class="tabs" id="tabs">
+    <button data-r="min" class="active">48 heures</button>
+    <button data-r="hour">30 jours</button>
+    <button data-r="day">12 mois</button>
+  </div>
+  <div class="card">
+    <div class="chart-title" id="t_elec"></div>
+    <div class="chart" id="c_elec"></div>
+    <div class="chart-title" id="t_water"></div>
+    <div class="chart" id="c_water"></div>
+  </div>
+
+  <h2>Bilans</h2>
+  <div class="tabs" id="tabs2">
+    <button data-p="day" class="active">Par jour</button>
+    <button data-p="month">Par mois</button>
+  </div>
+  <div class="card"><table id="totals"></table></div>
+</main>
+<script src="/app.js"></script>
+<script>Dashboard.start();</script>
+</body>
+</html>

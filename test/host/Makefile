@@ -1,0 +1,17 @@
+# Host unit tests for the pure-C parts (TIC parser, water logic).
+#   make -C test/host        (builds and runs)
+ROOT := ../..
+CFLAGS := -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
+          -I$(ROOT)/components/tic/include -I$(ROOT)/components/water/include -I$(ROOT)/components/web/include
+SRCS := test_main.c test_tic.c test_water.c test_sha.c $(ROOT)/components/web/sha256.c \
+        $(ROOT)/components/tic/tic_parser.c $(ROOT)/components/water/water_logic.c
+
+all: run
+build/tests: $(SRCS) test.h
+	@mkdir -p build
+	$(CC) $(CFLAGS) $(SRCS) -o $@
+run: build/tests
+	./build/tests
+clean:
+	rm -rf build
+.PHONY: all run clean
