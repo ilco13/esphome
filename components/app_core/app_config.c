@@ -1,6 +1,7 @@
 #include "app_config.h"
 #include <string.h>
 #include <stddef.h>
+#include <stdlib.h>
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "esp_log.h"
@@ -44,6 +45,10 @@ void app_config_defaults(app_config_t *c)
     c->tamper_enabled = false;
     c->tamper_active_low = true;
     c->sd_export = true;
+    c->tic_mode = TIC_MODE_AUTO;
+    c->ha_discovery = true;
+    strcpy(c->ha_prefix, "homeassistant");
+    c->setup_done = false;
 }
 
 typedef struct {
@@ -64,21 +69,42 @@ static esp_err_t save(const app_config_t *c)
     return err;
 }
 
+/* Size of app_config_t in each blob version: newer versions only append fields. */
+static size_t version_size(uint32_t v)
+{
+    switch (v) {
+    case 1: return offsetof(app_config_t, tic_mode);
+    case APP_CONFIG_VERSION: return sizeof(app_config_t);
+    default: return 0;
+    }
+}
+
 esp_err_t app_config_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
     app_config_defaults(&s_cfg);
     nvs_handle_t h;
     if (nvs_open(NS, NVS_READONLY, &h) == ESP_OK) {
-        cfg_blob_t b;
-        size_t sz = sizeof b;
-        if (nvs_get_blob(h, "cfg", &b, &sz) == ESP_OK && sz == sizeof b &&
-            b.version == APP_CONFIG_VERSION && b.size == sizeof(app_config_t)) {
-            s_cfg = b.cfg;
-            nvs_close(h);
-            ESP_LOGI(TAG, "configuration loaded");
-            return ESP_OK;
+        size_t sz = 0;
+        cfg_blob_t *b = NULL;
+        if (nvs_get_blob(h, "cfg", NULL, &sz) == ESP_OK && sz >= offsetof(cfg_blob_t, cfg) && sz <= 4096 &&
+            (b = malloc(sz)) != NULL && nvs_get_blob(h, "cfg", b, &sz) == ESP_OK) {
+            size_t keep = version_size(b->version);
+            if (keep && b->size >= keep && sz >= offsetof(cfg_blob_t, cfg) + keep) {
+                memcpy(&s_cfg, &b->cfg, keep);      /* newer fields keep their defaults */
+                uint32_t v = b->version;
+                free(b);
+                nvs_close(h);
+                if (v == APP_CONFIG_VERSION) {
+                    ESP_LOGI(TAG, "configuration loaded");
+                    return ESP_OK;
+                }
+                s_cfg.setup_done = true;            /* existing installation: no wizard */
+                ESP_LOGI(TAG, "configuration migrated from version %lu", (unsigned long)v);
+                return save(&s_cfg);
+            }
         }
+        free(b);
         nvs_close(h);
     }
     ESP_LOGW(TAG, "no valid configuration, using defaults");
@@ -141,6 +167,7 @@ static const field_t FIELDS[] = {
     J_U16(leak_continuous_min), J_U8(leak_night_start_h), J_U8(leak_night_end_h),
     J_U16(leak_night_max_l), J_BOOL(absence_mode), J_BOOL(tamper_enabled), J_BOOL(tamper_active_low),
     J_BOOL(sd_export),
+    J_U8(tic_mode), J_BOOL(ha_discovery), J_STR(ha_prefix), J_BOOL(setup_done),
 };
 
 static bool is_secret(const char *name) { return strcmp(name, "mqtt_pass") == 0; }

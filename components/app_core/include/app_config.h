@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define APP_CONFIG_VERSION 1
+#define APP_CONFIG_VERSION 2
 
 typedef struct {
     /* --- network --- */
@@ -53,7 +53,15 @@ typedef struct {
 
     /* --- storage --- */
     bool sd_export;
+
+    /* --- version 2 (fields are only ever appended: see migration in app_config.c) --- */
+    uint8_t tic_mode;            /* TIC_MODE_AUTO / HISTORIQUE / STANDARD */
+    bool ha_discovery;           /* publish Home Assistant MQTT discovery */
+    char ha_prefix[32];          /* discovery prefix, "homeassistant" */
+    bool setup_done;             /* first-boot wizard completed */
 } app_config_t;
+
+enum { TIC_MODE_AUTO = 0, TIC_MODE_HISTORIQUE = 1, TIC_MODE_STANDARD = 2 };
 
 esp_err_t app_config_init(void);           /* loads or creates defaults */
 void app_config_get(app_config_t *out);

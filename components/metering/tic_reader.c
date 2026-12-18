@@ -25,6 +25,11 @@ static const char *TAG = "tic";
 static QueueHandle_t s_uart_queue;
 static tic_parser_t s_parser;
 static volatile uint16_t s_timeout_s = 10;
+static volatile uint8_t s_mode_cfg = TIC_MODE_AUTO;
+static volatile bool s_mode_changed;
+static bool s_std;                      /* current mode: standard (9600) or historique (1200) */
+static int64_t s_last_frame_us, s_mode_since_us;
+#define AUTO_SWITCH_US (12 * 1000000LL)
 
 /* Index plausibility filter (core 1). The 6-bit group checksum lets ~1/64 of
  * corrupted groups through, which can turn "HCHP 012345678" into
@@ -45,6 +50,7 @@ static void on_frame(const tic_data_t *d, bool clean, void *ctx)
     (void)ctx;
     (void)clean;
     int64_t now = esp_timer_get_time();
+    s_last_frame_us = now;
     bool accept = true, rebase = false;
 
     if (!s_ref_ok || !tic_indexes_plausible(&s_ref, d, (uint32_t)((now - s_ref_us) / 1000))) {
@@ -96,6 +102,27 @@ static void apply_config(const app_config_t *c)
 {
     uart_set_line_inverse(TIC_UART, c->tic_inverted ? UART_SIGNAL_RXD_INV : UART_SIGNAL_INV_DISABLE);
     s_timeout_s = c->tic_timeout_s;
+    if (c->tic_mode != s_mode_cfg) {
+        s_mode_cfg = c->tic_mode;
+        s_mode_changed = true;          /* applied by tic_task */
+    }
+}
+
+/* runs in tic_task only */
+static void set_mode(bool standard)
+{
+    s_std = standard;
+    uart_set_baudrate(TIC_UART, standard ? 9600 : 1200);
+    uart_flush_input(TIC_UART);
+    xQueueReset(s_uart_queue);
+    tic_parser_set_standard(&s_parser, standard);
+    s_ref_ok = false;                   /* the index layout may differ: restart the filter */
+    s_cand_n = 0;
+    s_mode_since_us = esp_timer_get_time();
+    meter_state_t *st = meter_state_lock();
+    st->tic_standard = standard;
+    meter_state_unlock();
+    ESP_LOGI(TAG, "mode %s (%d bd)", standard ? "standard" : "historique", standard ? 9600 : 1200);
 }
 
 static void tic_hw_init(void);
@@ -136,8 +163,17 @@ static void tic_task(void *arg)
             }
         }
 
-        /* "Linky lost" supervision */
+        /* mode selection */
         int64_t now = esp_timer_get_time();
+        if (s_mode_changed) {
+            s_mode_changed = false;
+            set_mode(s_mode_cfg == TIC_MODE_STANDARD);
+        } else if (s_mode_cfg == TIC_MODE_AUTO && now - s_mode_since_us > AUTO_SWITCH_US &&
+                   (s_last_frame_us < s_mode_since_us || now - s_last_frame_us > AUTO_SWITCH_US)) {
+            set_mode(!s_std);           /* nothing decoded at this speed: try the other mode */
+        }
+
+        /* "Linky lost" supervision */
         meter_state_t *st = meter_state_lock();
         int64_t ref = st->tic_valid ? st->tic_last_us : boot_us;
         bool lost = (now - ref) > (int64_t)s_timeout_s * 1000000;
@@ -171,6 +207,8 @@ static void tic_hw_init(void)
                                  UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE));
     uart_set_rx_timeout(TIC_UART, 3);           /* symbols: deliver data quickly */
     apply_config(&cfg);
+    s_mode_changed = false;
+    set_mode(cfg.tic_mode == TIC_MODE_STANDARD);
     app_config_add_listener(apply_config);
     ESP_LOGI(TAG, "TIC reader on GPIO%d, 1200 7E1, core %d", CONFIG_APP_TIC_RX_GPIO, xPortGetCoreID());
 }

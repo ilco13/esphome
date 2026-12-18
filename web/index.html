@@ -4,6 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ESPhome</title>
+<meta name="theme-color" content="#2f6fde">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ESPhome">
+<script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'auto';</script>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -11,6 +19,8 @@
   <span id="conn" class="dot" title="Connexion temps réel"></span>
   <h1>ESPhome</h1>
   <span id="clock" class="sub"></span>
+  <button id="install" class="iconbtn hidden" title="Installer l'application sur cet appareil">⤓<span class="lbl">Installer</span></button>
+  <button id="theme" class="iconbtn" title="Thème"></button>
   <a href="/admin">Réglages&nbsp;⚙</a>
 </header>
 <main>
@@ -35,6 +45,9 @@
     <div class="card tile elec"><div class="label">Cette année</div>
       <div class="value"><span id="l_year">–</span><span class="unit">kWh</span></div>
       <div class="sub" id="l_year_split"></div></div>
+    <div class="card tile elec hidden" id="prod_tile"><div class="label">Production injectée</div>
+      <div class="value"><span id="prod_va">–</span><span class="unit">VA</span></div>
+      <div class="sub" id="prod_sub">–</div></div>
     <div class="card tile elec"><div class="label">Index</div>
       <div class="sub" id="indexes">–</div></div>
   </div>
@@ -73,6 +86,20 @@
     <div class="chart" id="c_elec"></div>
     <div class="chart-title" id="t_water"></div>
     <div class="chart" id="c_water"></div>
+  </div>
+
+  <h2>Comparaisons</h2>
+  <div class="cols">
+    <div class="card">
+      <h3>Par rapport à l'an dernier <span class="tip" tabindex="0" data-tip="Jours complets uniquement : la période en cours est comparée à exactement la même période un an plus tôt (du 1er du mois à hier, par exemple).">i</span></h3>
+      <div id="compare">–</div>
+    </div>
+    <div class="card">
+      <h3>Consommation de veille <span class="tip" tabindex="0" data-tip="Le « talon » est la puissance minimale consommée chaque nuit (moyenne horaire la plus basse entre 1 h et 5 h) : box, frigo, appareils en veille, VMC… Un talon qui augmente révèle un appareil qui ne s'éteint plus. Côté eau, une consommation chaque nuit peut révéler une fuite goutte-à-goutte.">i</span></h3>
+      <div id="standby">–</div>
+      <div class="chart-title" id="t_standby"></div>
+      <div class="chart" id="c_standby" style="height:150px"></div>
+    </div>
   </div>
 
   <h2>Bilans</h2>

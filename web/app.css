@@ -3,10 +3,14 @@
   --elec: #2f6fde; --elec2: #8db1f0; --water: #0e9f8a; --warn: #d97706; --bad: #dc2626; --ok: #16a34a;
   --radius: 12px;
 }
+/* theme: automatic (system), or forced with <html data-theme="light|dark"> */
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #11151c; --card: #1a2029; --fg: #e6e9ef; --muted: #9aa3b2; --line: #2a323e;
-          --elec: #5b8ff0; --elec2: #2f4f88; --water: #2cc5ad; }
+  :root:not([data-theme=light]) { --bg: #11151c; --card: #1a2029; --fg: #e6e9ef; --muted: #9aa3b2; --line: #2a323e;
+          --elec: #5b8ff0; --elec2: #2f4f88; --water: #2cc5ad; color-scheme: dark; }
 }
+:root[data-theme=dark] { --bg: #11151c; --card: #1a2029; --fg: #e6e9ef; --muted: #9aa3b2; --line: #2a323e;
+          --elec: #5b8ff0; --elec2: #2f4f88; --water: #2cc5ad; color-scheme: dark; }
+:root[data-theme=light] { color-scheme: light; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
        background: var(--bg); color: var(--fg); }
@@ -118,7 +122,7 @@ tr.suspect td { background: color-mix(in srgb, var(--warn) 12%, transparent); }
 .notice { border-left: 4px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); padding: 10px 14px;
           border-radius: 6px; margin: 12px 0; }
 .notice ul { margin: 6px 0 8px; padding-left: 18px; }
-.status { margin-bottom: 8px; }
+.status { margin-bottom: 8px; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); }
 a.stat { text-decoration: none; color: inherit; display: block; transition: border-color .15s; }
 a.stat:hover { border-color: var(--elec); }
 a.stat .pill { margin: 6px 0 4px; font-size: 13px; }
@@ -135,3 +139,32 @@ hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
        z-index: 10; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
 td .tip:hover::after, td .tip:focus::after { left: auto; right: -12px; }
 td:first-child .tip:hover::after, td:first-child .tip:focus::after { left: -12px; right: auto; }
+
+/* header buttons */
+.iconbtn { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 8px; padding: 5px 9px;
+           cursor: pointer; font: inherit; line-height: 1; display: inline-flex; align-items: center; gap: 5px; }
+.iconbtn:hover { border-color: var(--elec); }
+.iconbtn svg { width: 16px; height: 16px; }
+@media (max-width: 640px) { .iconbtn .lbl { display: none; } header { gap: 8px; padding: 10px 12px; } }
+
+/* chart zoom */
+.chart .sel { position: absolute; top: 10px; bottom: 26px; background: color-mix(in srgb, var(--elec) 18%, transparent);
+              border-left: 1px solid var(--elec); border-right: 1px solid var(--elec); pointer-events: none; display: none; }
+.chart .unzoom { position: absolute; right: 14px; top: 4px; font-size: 12px; padding: 2px 8px; display: none; }
+.chart canvas { cursor: crosshair; }
+
+/* comparisons / standby */
+.delta { font-size: 12px; font-weight: 600; }
+.delta.up { color: var(--bad); } .delta.down { color: var(--ok); } .delta.same { color: var(--muted); }
+.bigval { font-size: 24px; font-weight: 650; color: var(--elec); font-variant-numeric: tabular-nums; }
+table.cmp td { vertical-align: top; }
+table.cmp th small { font-weight: 400; }
+h2 + .cols { margin-bottom: 4px; }
+
+/* first-boot wizard */
+.wizard { max-width: 620px; margin: 24px auto; }
+.wizard .steps { display: flex; gap: 6px; margin-bottom: 18px; }
+.wizard .steps span { flex: 1; height: 5px; border-radius: 3px; background: var(--line); }
+.wizard .steps span.done { background: var(--elec); }
+.wizard .nav { display: flex; justify-content: space-between; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+form .row > input[type=checkbox] { justify-self: start; }

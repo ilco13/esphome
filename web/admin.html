@@ -4,11 +4,21 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Réglages – ESPhome</title>
+<meta name="theme-color" content="#2f6fde">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="ESPhome">
+<script>document.documentElement.dataset.theme = localStorage.getItem('theme') || 'auto';</script>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <header>
   <h1>Réglages</h1>
+  <button id="install" class="iconbtn hidden" title="Installer l'application sur cet appareil">⤓<span class="lbl">Installer</span></button>
+  <button id="theme" class="iconbtn" title="Thème"></button>
   <a href="/">← Tableau de bord</a>
   <button id="logout" class="btn hidden">Déconnexion</button>
 </header>
@@ -32,6 +42,47 @@
   <div class="row"><label>Confirmation</label><input id="pw_new2" type="password" autocomplete="new-password" required></div>
   <button class="btn primary">Changer le mot de passe</button><span class="msg" id="m_pass"></span>
 </form>
+
+<!-- first-boot wizard -->
+<div id="wizard" class="card wizard hidden">
+  <div class="steps"><span></span><span></span><span></span><span></span></div>
+  <section data-step="0">
+    <h2 style="margin-top:0">Bienvenue 👋</h2>
+    <p>Mot de passe administrateur défini ✓. Trois étapes rapides pour finir l'installation (tout reste modifiable ensuite dans les Réglages).</p>
+    <h3>1. Index du compteur d'eau</h3>
+    <p class="sub">Recopiez l'index affiché sur le compteur : chiffres noirs = m³, chiffres rouges = litres.</p>
+    <div class="unit-in"><input id="wz_index" type="number" step="0.001" min="0" placeholder="ex. 1234.567"><span>m³</span></div>
+    <p class="sub" id="wz_index_cur"></p>
+  </section>
+  <section data-step="1" class="hidden">
+    <h3>2. Linky</h3>
+    <div class="row"><label>Mode TIC</label>
+      <select id="wz_tic"><option value="0">Automatique (recommandé)</option><option value="1">Historique (1200 bauds)</option><option value="2">Standard (9600 bauds)</option></select></div>
+    <p id="wz_tic_state" class="sub"></p>
+  </section>
+  <section data-step="2" class="hidden">
+    <h3>3. MQTT (Jeedom, Home Assistant…)</h3>
+    <div class="row"><label>Publier en MQTT</label><input type="checkbox" id="wz_mqtt"></div>
+    <div id="wz_mqtt_box">
+      <div class="row"><label>Broker</label><input id="wz_uri" placeholder="mqtt://192.168.1.10:1883"></div>
+      <div class="row"><label>Utilisateur</label><input id="wz_user" autocomplete="off"></div>
+      <div class="row"><label>Mot de passe</label><input id="wz_pass" type="password" autocomplete="new-password"></div>
+      <div class="row"><label>Home Assistant</label><span><input type="checkbox" id="wz_ha" checked> découverte automatique</span></div>
+      <p><button type="button" class="btn" id="wz_test">Tester la connexion</button><span class="msg" id="wz_test_msg"></span></p>
+    </div>
+  </section>
+  <section data-step="3" class="hidden">
+    <h3>C'est prêt 🎉</h3>
+    <p id="wz_summary"></p>
+    <p class="sub">Astuce : ajoutez le tableau de bord à l'écran d'accueil de votre téléphone (Partager → « Sur l'écran d'accueil »).</p>
+  </section>
+  <div class="nav">
+    <button type="button" class="btn" id="wz_skip">Passer</button>
+    <span><button type="button" class="btn" id="wz_prev">← Retour</button>
+      <button type="button" class="btn primary" id="wz_next">Suivant →</button></span>
+  </div>
+  <span class="msg" id="wz_msg"></span>
+</div>
 
 <div id="admin" class="hidden">
   <nav class="atabs" id="atabs">
@@ -118,6 +169,8 @@
     </div>
     <form class="cfg card">
       <h3>Réglages</h3>
+      <div class="row"><label>Mode TIC <span class="tip" tabindex="0" data-tip="Historique : 1200 bauds, mode par défaut des Linky. Standard : 9600 bauds, plus riche (tension, production injectée pour le solaire…), activé à la demande auprès de votre fournisseur ou d'Enedis. En automatique, le module essaie les deux vitesses jusqu'à recevoir des trames valides.">i</span></label>
+        <select name="tic_mode" data-num="1"><option value="0">Automatique</option><option value="1">Historique (1200 bauds)</option><option value="2">Standard (9600 bauds)</option></select></div>
       <div class="row"><label>Inverser la ligne TIC <span class="tip" tabindex="0" data-tip="Normalement décoché avec le shield EthTInfo. À cocher seulement si aucune trame n'est reçue alors que le câblage est correct.">i</span></label>
         <input type="checkbox" name="tic_inverted"></div>
       <div class="row"><label>Alarme « Linky perdu » <span class="tip" tabindex="0" data-tip="Délai sans trame valide avant de signaler la perte du Linky.">i</span></label>
@@ -142,10 +195,15 @@
       <div class="card">
         <h3>Historique en mémoire flash <span class="tip" tabindex="0" data-tip="La mémoire flash (16 Mo) garde ~3 mois au pas minute, ~13 ans au pas horaire et ~45 ans au pas journalier. Au-delà, la carte microSD prend le relais.">i</span></h3>
         <div id="rings"></div>
-        <p class="sub">Télécharger (CSV) :
-          <a href="/api/admin/export.csv?res=day">par jour</a> ·
-          <a href="/api/admin/export.csv?res=hour">par heure</a> ·
-          <a href="/api/admin/export.csv?res=min">par minute</a></p>
+        <h3 style="margin-top:16px">Exporter en CSV <span class="tip" tabindex="0" data-tip="Fichier séparé par des points-virgules, lisible par Excel ou LibreOffice. Les minutes ne sont conservées que ~3 mois en flash (plus si la carte microSD est présente).">i</span></h3>
+        <div class="unit-in">
+          <select id="exp_res" style="width:auto"><option value="day">par jour</option><option value="hour">par heure</option><option value="min">par minute</option></select>
+          du <input type="date" id="exp_from" style="width:auto"> au <input type="date" id="exp_to" style="width:auto">
+          <button type="button" class="btn primary" id="b_export">Télécharger</button>
+        </div>
+        <p class="sub" id="exp_quick">Raccourcis :
+          <a href="#" data-q="month">ce mois</a> · <a href="#" data-q="lastmonth">mois dernier</a> ·
+          <a href="#" data-q="year">cette année</a> · <a href="#" data-q="lastyear">l'an dernier</a> · <a href="#" data-q="all">tout</a></p>
       </div>
       <div class="card">
         <h3>Carte microSD <span class="tip" tabindex="0" data-tip="Archive complète (minutes, heures, jours) en CSV dans /HIST, lisible sur un PC. La flash reste la référence : une carte retirée, remplacée ou reformatée est re-remplie automatiquement. Les cartes exFAT (64 Go et plus) doivent être formatées ici en FAT32.">i</span></h3>
@@ -193,7 +251,11 @@
         <div class="row"><label>Mot de passe</label><input name="mqtt_pass" type="password" maxlength="63" autocomplete="new-password" id="mqtt_pass"></div>
         <div class="row"><label>Topic de base <span class="tip" tabindex="0" data-tip="Les données sont publiées en JSON sur <base>/linky et <base>/eau (retenus), les alarmes sur <base>/alarm.">i</span></label>
           <input name="mqtt_base" maxlength="63"></div>
+        <div class="row"><label>Home Assistant <span class="tip" tabindex="0" data-tip="Publie la « découverte MQTT » : les capteurs (puissance, index, eau, fuite, couleur Tempo…) apparaissent tout seuls dans Home Assistant, compatibles avec le tableau de bord Énergie. Sans effet sur Jeedom.">i</span></label>
+          <span><input type="checkbox" name="ha_discovery"> découverte automatique</span></div>
+        <p><button type="button" class="btn" id="b_mqtt_test">Tester la connexion</button><span class="msg" id="m_mqtt_test"></span></p>
         <details><summary>Avancé</summary>
+          <div class="row"><label>Préfixe de découverte</label><input name="ha_prefix" maxlength="31"></div>
           <div class="row"><label>Client ID</label><input name="mqtt_client_id" maxlength="31"></div>
           <div class="row"><label>Intervalle de publication</label><div class="unit-in"><input type="number" name="mqtt_interval_s" min="1" max="3600"><span>s</span></div></div>
         </details>
@@ -214,8 +276,22 @@
         <hr>
         <button class="btn danger" id="b_reboot">Redémarrer le module</button>
       </div>
-      <div id="pass_slot"></div>
+      <div class="card">
+        <h3>Sauvegarde <span class="tip" tabindex="0" data-tip="Contient les réglages et les corrections de valeurs aberrantes. Les mots de passe n'y figurent pas. L'index d'eau y est noté pour mémoire mais n'est pas restauré (il continue de compter).">i</span></h3>
+        <p><a class="btn" href="/api/admin/backup" download>⤓ Télécharger la sauvegarde</a></p>
+        <p><input type="file" id="restore_file" accept=".json,application/json" style="max-width:260px">
+          <button type="button" class="btn" id="b_restore">Restaurer</button></p>
+        <span class="msg" id="m_restore"></span>
+        <hr>
+        <h3>Application sur téléphone</h3>
+        <p class="sub">• <b>iPhone / iPad</b> (Safari) : bouton Partager → « Sur l'écran d'accueil ».<br>
+          • <b>Android</b> (Chrome) : menu ⋮ → « Ajouter à l'écran d'accueil ».<br>
+          L'icône ESPhome ouvre alors le tableau de bord en plein écran.</p>
+        <hr>
+        <button type="button" class="btn" id="b_wizard">Relancer l'assistant de configuration</button>
+      </div>
     </div>
+    <div id="pass_slot"></div>
     <div class="card">
       <h3>Diagnostic <button class="btn small" id="b_diag" style="float:right">Actualiser</button></h3>
       <div id="diag">–</div>

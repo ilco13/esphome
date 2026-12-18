@@ -43,6 +43,13 @@ ASSET("admin.html", admin_html, "text/html")
 ASSET("app.css", app_css, "text/css")
 ASSET("app.js", app_js, "application/javascript")
 ASSET("admin.js", admin_js, "application/javascript")
+ASSET("manifest.webmanifest", manifest_webmanifest, "application/manifest+json")
+ASSET("sw.js", sw_js, "application/javascript")
+ASSET("icon.svg", icon_svg, "image/svg+xml")
+ASSET("icon-192.png", icon_192_png, "image/png")
+ASSET("icon-512.png", icon_512_png, "image/png")
+ASSET("icon-maskable.png", icon_maskable_png, "image/png")
+ASSET("apple-touch-icon.png", apple_touch_icon_png, "image/png")
 
 typedef struct { const char *uri; const uint8_t *start, *end; const char *type; } asset_t;
 
@@ -54,6 +61,14 @@ static const asset_t ASSETS[] = {
     {"/app.css", app_css_gz_start, app_css_gz_end, "text/css"},
     {"/app.js", app_js_gz_start, app_js_gz_end, "application/javascript"},
     {"/admin.js", admin_js_gz_start, admin_js_gz_end, "application/javascript"},
+    {"/manifest.webmanifest", manifest_webmanifest_gz_start, manifest_webmanifest_gz_end, "application/manifest+json"},
+    {"/sw.js", sw_js_gz_start, sw_js_gz_end, "application/javascript"},
+    {"/icon.svg", icon_svg_gz_start, icon_svg_gz_end, "image/svg+xml"},
+    {"/favicon.ico", icon_svg_gz_start, icon_svg_gz_end, "image/svg+xml"},
+    {"/icon-192.png", icon_192_png_gz_start, icon_192_png_gz_end, "image/png"},
+    {"/icon-512.png", icon_512_png_gz_start, icon_512_png_gz_end, "image/png"},
+    {"/icon-maskable.png", icon_maskable_png_gz_start, icon_maskable_png_gz_end, "image/png"},
+    {"/apple-touch-icon.png", apple_touch_icon_png_gz_start, apple_touch_icon_png_gz_end, "image/png"},
 };
 
 static esp_err_t h_static(httpd_req_t *req)
@@ -94,10 +109,10 @@ static esp_err_t send_ok(httpd_req_t *req)
     return send_json(req, o);
 }
 
-/* Reads a small JSON body (<= 4 KB). Caller deletes. */
-static cJSON *read_json(httpd_req_t *req)
+/* Reads a JSON body of at most max bytes. Caller deletes. */
+static cJSON *read_json_max(httpd_req_t *req, size_t max)
 {
-    if (req->content_len == 0 || req->content_len > 4096) return NULL;
+    if (req->content_len == 0 || req->content_len > max) return NULL;
     char *buf = malloc(req->content_len + 1);
     if (!buf) return NULL;
     size_t got = 0;
@@ -112,6 +127,8 @@ static cJSON *read_json(httpd_req_t *req)
     free(buf);
     return o;
 }
+
+static cJSON *read_json(httpd_req_t *req) { return read_json_max(req, 4096); }
 
 /* Admin guard: valid session, and password already changed (except for allowed endpoints). */
 static bool guard(httpd_req_t *req, bool allow_must_change)
@@ -641,6 +658,136 @@ static esp_err_t h_linky_events_clear(httpd_req_t *req)
     return send_ok(req);
 }
 
+/* ------------------------------------------------------------ MQTT test, backup / restore */
+
+static esp_err_t h_mqtt_test(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = read_json(req);
+    const char *uri = o ? cJSON_GetStringValue(cJSON_GetObjectItem(o, "uri")) : NULL;
+    if (!uri || !uri[0]) { cJSON_Delete(o); return send_error(req, "400 Bad Request", "uri missing"); }
+    char msg[96];
+    bool ok = mqtt_pub_test(uri, cJSON_GetStringValue(cJSON_GetObjectItem(o, "user")),
+                            cJSON_GetStringValue(cJSON_GetObjectItem(o, "pass")), msg, sizeof msg);
+    cJSON_Delete(o);
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", ok);
+    cJSON_AddStringToObject(r, "message", msg);
+    return send_json(req, r);
+}
+
+static const char *const KIND_NAME[] = {"", "elec", "water"};
+static const char *const RES_NAME[] = {"min", "hour", "day"};
+
+/* Settings (without secrets), corrections of aberrant values and, for
+ * information, the water index and its correction log. */
+static esp_err_t h_backup(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "format", "esphome-backup");
+    cJSON_AddNumberToObject(o, "version", 1);
+    cJSON_AddNumberToObject(o, "created", (double)time(NULL));
+    cJSON_AddStringToObject(o, "firmware", esp_app_get_description()->version);
+    app_config_t c;
+    app_config_get(&c);
+    char *js = app_config_to_json(&c, false);
+    cJSON *cfg = js ? cJSON_Parse(js) : NULL;
+    free(js);
+    if (cfg) {
+        cJSON_DeleteItemFromObject(cfg, "mqtt_pass_set");
+        cJSON_DeleteItemFromObject(cfg, "setup_done");
+        cJSON_AddItemToObject(o, "config", cfg);
+    }
+    hist_fix_t *fx = malloc(HFIX_MAX * sizeof *fx);
+    cJSON *a = cJSON_AddArrayToObject(o, "corrections");
+    int n = fx ? history_fixes(fx, HFIX_MAX) : 0;
+    for (int i = 0; i < n; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddNumberToObject(e, "t0", fx[i].t0);
+        cJSON_AddNumberToObject(e, "t1", fx[i].t1);
+        cJSON_AddStringToObject(e, "kind", KIND_NAME[fx[i].kind]);
+        cJSON_AddStringToObject(e, "res", RES_NAME[fx[i].res < 3 ? fx[i].res : 0]);
+        cJSON_AddBoolToObject(e, "ignored", fx[i].ignored);
+        cJSON_AddNumberToObject(e, "amount", fx[i].amount);
+        cJSON_AddItemToArray(a, e);
+    }
+    free(fx);
+    meter_state_t st;
+    meter_state_get(&st);
+    cJSON *w = cJSON_AddObjectToObject(o, "eau");
+    cJSON_AddNumberToObject(w, "index_l", (double)st.water_index_l);
+    water_correction_t log[WATER_LOG_MAX];
+    n = water_store_get_log(log, WATER_LOG_MAX);
+    a = cJSON_AddArrayToObject(w, "corrections_index");
+    for (int i = 0; i < n; i++) {
+        cJSON *e = cJSON_CreateObject();
+        cJSON_AddNumberToObject(e, "ts", (double)log[i].ts);
+        cJSON_AddNumberToObject(e, "old_l", (double)log[i].old_l);
+        cJSON_AddNumberToObject(e, "new_l", (double)log[i].new_l);
+        cJSON_AddItemToArray(a, e);
+    }
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    char disp[80], d[16];
+    strftime(d, sizeof d, "%Y-%m-%d", &tm);
+    snprintf(disp, sizeof disp, "attachment; filename=\"esphome_sauvegarde_%s.json\"", d);
+    httpd_resp_set_hdr(req, "Content-Disposition", disp);
+    char *body = cJSON_Print(o);
+    cJSON_Delete(o);
+    if (!body) return send_error(req, "500 Internal Server Error", "no memory");
+    httpd_resp_set_type(req, "application/json");
+    esp_err_t e = httpd_resp_sendstr(req, body);
+    cJSON_free(body);
+    return e;
+}
+
+/* body: a backup file. Restores the settings and the corrections; the water
+ * index itself is not touched (it keeps counting). */
+static esp_err_t h_restore(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = read_json_max(req, 32 * 1024);
+    if (!o) return send_error(req, "400 Bad Request", "invalid JSON");
+    const char *fmt = cJSON_GetStringValue(cJSON_GetObjectItem(o, "format"));
+    if (!fmt || strcmp(fmt, "esphome-backup") != 0) { cJSON_Delete(o); return send_error(req, "400 Bad Request", "not an ESPhome backup"); }
+    bool reboot = false;
+    cJSON *cfg = cJSON_GetObjectItem(o, "config");
+    if (cJSON_IsObject(cfg)) {
+        cJSON_DeleteItemFromObject(cfg, "mqtt_pass");        /* never in a backup: keep the current one */
+        cJSON_DeleteItemFromObject(cfg, "setup_done");
+        char *js = cJSON_PrintUnformatted(cfg);
+        app_config_t c, before;
+        app_config_get(&c);
+        before = c;
+        esp_err_t err = js ? app_config_from_json(&c, js) : ESP_ERR_NO_MEM;
+        cJSON_free(js);
+        if (err != ESP_OK) { cJSON_Delete(o); return send_error(req, "400 Bad Request", "invalid settings in backup"); }
+        app_config_set(&c);
+        reboot = before.dhcp != c.dhcp || strcmp(before.ip, c.ip) || strcmp(before.netmask, c.netmask) ||
+                 strcmp(before.gateway, c.gateway) || strcmp(before.dns, c.dns) || strcmp(before.hostname, c.hostname) ||
+                 strcmp(before.ntp_server, c.ntp_server) || strcmp(before.tz, c.tz);
+    }
+    int restored = 0;
+    cJSON *e;
+    cJSON_ArrayForEach(e, cJSON_GetObjectItem(o, "corrections")) {
+        double t0 = num_of(e, "t0"), t1 = num_of(e, "t1"), amount = num_of(e, "amount");
+        uint8_t kind = kind_of(e);
+        const char *rs = cJSON_GetStringValue(cJSON_GetObjectItem(e, "res"));
+        uint8_t res = rs && !strcmp(rs, "hour") ? HIST_HOUR : rs && !strcmp(rs, "day") ? HIST_DAY : HIST_MIN;
+        bool ign = cJSON_IsTrue(cJSON_GetObjectItem(e, "ignored"));
+        if (t0 < 0 || t1 <= t0 || !kind || (!ign && amount <= 0)) continue;
+        if (history_fix_add((uint32_t)t0, (uint32_t)t1, kind, res, ign ? 0 : (uint32_t)amount, ign) == ESP_OK) restored++;
+    }
+    cJSON_Delete(o);
+    cJSON *r = cJSON_CreateObject();
+    cJSON_AddBoolToObject(r, "ok", true);
+    cJSON_AddBoolToObject(r, "reboot_required", reboot);
+    cJSON_AddNumberToObject(r, "corrections", restored);
+    return send_json(req, r);
+}
+
 static esp_err_t h_export(httpd_req_t *req)
 {
     if (!guard(req, false)) return ESP_OK;
@@ -660,8 +807,15 @@ static esp_err_t h_export(httpd_req_t *req)
     if (!recs) return send_error(req, "503 Service Unavailable", "not enough memory");
     int n = history_query_all(res, from, to, recs, (int)cap);
     httpd_resp_set_type(req, "text/csv");
-    char disp[64];
-    snprintf(disp, sizeof disp, "attachment; filename=\"historique_%s.csv\"", res_s);
+    char disp[96], d0[12] = "debut", d1[12] = "fin";
+    struct tm tm0;
+    time_t tt;
+    if (n > 0) {
+        tt = recs[0].ts; localtime_r(&tt, &tm0); strftime(d0, sizeof d0, "%Y-%m-%d", &tm0);
+        tt = recs[n - 1].ts; localtime_r(&tt, &tm0); strftime(d1, sizeof d1, "%Y-%m-%d", &tm0);
+    }
+    static const char *const RN[] = {"minutes", "heures", "jours"};
+    snprintf(disp, sizeof disp, "attachment; filename=\"esphome_%s_%s_%s.csv\"", RN[res], d0, d1);
     httpd_resp_set_hdr(req, "Content-Disposition", disp);
     httpd_resp_sendstr_chunk(req, "date;wh;wh_hc;eau_l;papp_moy_va;papp_max_va;iinst_max_a;index_linky_wh;index_eau_l;"
                                  "tempo_bleu_wh;tempo_blanc_wh;tempo_rouge_wh\n");
@@ -762,7 +916,7 @@ esp_err_t web_server_start(void)
     cfg.core_id = 0;
     cfg.task_priority = 5;
     cfg.stack_size = 8192;
-    cfg.max_uri_handlers = 40;
+    cfg.max_uri_handlers = 56;
     cfg.max_open_sockets = 7;
     cfg.lru_purge_enable = true;
     cfg.recv_wait_timeout = 10;
@@ -797,6 +951,9 @@ esp_err_t web_server_start(void)
         {.uri = "/api/admin/anomalies/fix", .method = HTTP_POST, .handler = h_anomaly_fix},
         {.uri = "/api/admin/anomalies/undo", .method = HTTP_POST, .handler = h_anomaly_undo},
         {.uri = "/api/admin/anomalies/linky_clear", .method = HTTP_POST, .handler = h_linky_events_clear},
+        {.uri = "/api/admin/mqtt/test", .method = HTTP_POST, .handler = h_mqtt_test},
+        {.uri = "/api/admin/backup", .method = HTTP_GET, .handler = h_backup},
+        {.uri = "/api/admin/restore", .method = HTTP_POST, .handler = h_restore},
         {.uri = "/ws", .method = HTTP_GET, .handler = h_ws, .is_websocket = true},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {

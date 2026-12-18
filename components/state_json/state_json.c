@@ -39,6 +39,7 @@ cJSON *state_json_linky(const meter_state_t *st, const hist_totals_t *today,
     cJSON *o = cJSON_CreateObject();
     const tic_data_t *t = &st->tic;
     cJSON_AddBoolToObject(o, "ok", st->tic_valid && !st->tic_lost);
+    cJSON_AddStringToObject(o, "mode", st->tic_standard ? "standard" : "historique");
     if (!st->tic_valid) return o;
     cJSON_AddStringToObject(o, "adco", t->adco);
     cJSON_AddStringToObject(o, "optarif", t->optarif);
@@ -79,7 +80,21 @@ cJSON *state_json_linky(const meter_state_t *st, const hist_totals_t *today,
         char h[2] = {t->hhphc, 0};
         cJSON_AddStringToObject(o, "hhphc", h);
     }
-    cJSON_AddStringToObject(o, "motdetat", t->motdetat);
+    if (t->motdetat[0]) cJSON_AddStringToObject(o, "motdetat", t->motdetat);
+    if (t->standard) {
+        if (t->ngtf[0]) cJSON_AddStringToObject(o, "offre", t->ngtf);
+        if (t->ltarf[0]) cJSON_AddStringToObject(o, "libelle_tarif", t->ltarf);
+        if (t->triphase) {
+            cJSON *u = cJSON_AddArrayToObject(o, "tension");
+            for (int i = 0; i < 3; i++) cJSON_AddItemToArray(u, cJSON_CreateNumber(t->urms[i]));
+        } else if (t->urms[0]) {
+            cJSON_AddNumberToObject(o, "tension", t->urms[0]);
+        }
+    }
+    if (t->producer) {                 /* solar etc.: energy fed into the grid */
+        add_u64(o, "injection_wh", t->eait);
+        cJSON_AddNumberToObject(o, "papp_injectee", t->sinsti);
+    }
     cJSON *idx = cJSON_AddObjectToObject(o, "index");
     for (int i = 0; i < TIC_IDX_COUNT; i++) {
         if (t->index_present & (1u << i)) add_u64(idx, tic_index_labels[i], t->index[i]);

@@ -12,6 +12,9 @@ Scenario switches (open in the browser):
     /mock?tamper=1    /mock?tic_lost=1   other alarms
     /mock?tri=1                          three-phase Linky
     /mock?contrat=base|hchp|ejp|tempo    tariff option
+    /mock?standard=1                     TIC mode standard (voltage...)
+    /mock?prod=1                         solar production (injection)
+    /mock?autologin=1[&setup=1][&to=/admin.html%23donnees]   log in without the form
 Edit web/*.html|js|css and reload: files are read from disk on every request.
 """
 import argparse
@@ -36,6 +39,14 @@ STATIC = {
     "/app.css": ("app.css", "text/css"),
     "/app.js": ("app.js", "application/javascript"),
     "/admin.js": ("admin.js", "application/javascript"),
+    "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
+    "/sw.js": ("sw.js", "application/javascript"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
+    "/favicon.ico": ("icon.svg", "image/svg+xml"),
+    "/icon-192.png": ("icon-192.png", "image/png"),
+    "/icon-512.png": ("icon-512.png", "image/png"),
+    "/icon-maskable.png": ("icon-maskable.png", "image/png"),
+    "/apple-touch-icon.png": ("apple-touch-icon.png", "image/png"),
 }
 
 LOCK = threading.Lock()
@@ -173,7 +184,7 @@ LINKY_EVENTS = [{"ts": int(time.time()) - 12 * 86400, "from_wh": 59_812_345, "to
 S = {
     "papp": 800.0, "hc": IDX_HC, "hp": IDX_HP, "water": WATER_L, "flow": 0.0,
     "pulses": 0, "rejected": 0, "last_pulse": None, "tap_until": 0,
-    "leak": [], "tamper": False, "tic_lost": False, "tri": False, "contrat": "hchp",
+    "leak": [], "tamper": False, "tic_lost": False, "tri": False, "contrat": "hchp", "standard": False, "prod": False,
 }
 CONFIG = {
     "hostname": "linky-eau", "dhcp": True, "ip": "", "netmask": "", "gateway": "", "dns": "",
@@ -184,7 +195,7 @@ CONFIG = {
     "pulse_active_low": True, "pulse_min_low_ms": 20, "pulse_min_high_ms": 20, "pulse_max_rate_x10": 30,
     "liters_per_pulse": 1, "leak_continuous_min": 60, "leak_night_start_h": 1, "leak_night_end_h": 5,
     "leak_night_max_l": 20, "absence_mode": False, "tamper_enabled": False, "tamper_active_low": True,
-    "sd_export": True,
+    "sd_export": True, "tic_mode": 0, "ha_discovery": True, "ha_prefix": "homeassistant", "setup_done": False,
 }
 SD = {"state": "no_fs", "total": 31_914_983_424, "used": 0, "exported": [0, 0, 0], "busy": False}
 CPU = {"core0": [], "core1": []}
@@ -295,6 +306,14 @@ def live():
         idx = {"HCHC": hc, "HCHP": hp}
         linky.update(optarif="HC..", ptec="HC.." if off else "HP..", periode="HC" if off else "HP",
                      index_courant="HCHC" if off else "HCHP", hhphc="A")
+    linky["mode"] = "standard" if s["standard"] else "historique"
+    if s["standard"]:
+        linky.update(offre={"base": "BASE", "hchp": "H PLEINE/CREUSE", "ejp": "EJP", "tempo": "TEMPO"}[contrat],
+                     tension=[231, 229, 233] if s["tri"] else 231)
+    if s["prod"]:
+        h = time.localtime().tm_hour
+        sun = max(0.0, math.sin((h - 7) / 12 * math.pi)) if 7 <= h <= 19 else 0
+        linky.update(injection_wh=2_345_678 + int(time.time() - START), papp_injectee=int(sun * 2400))
     papp = int(s["papp"])
     linky.update(papp=papp, index=idx, total_wh=sum(idx.values()),
                  today=period_json(tot["today"], contrat), month=period_json(tot["month"], contrat),
@@ -434,6 +453,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.history(q)
         if p == "/api/session":
             return self.send(200, {"logged_in": self.session_ok(), "must_change": AUTH["must_change"]})
+        if p == "/mock" and "autologin" in q:      # dev only: skip the login form
+            tok = os.urandom(32).hex()
+            AUTH["sessions"].add(tok)
+            AUTH["must_change"] = False
+            if q.get("setup") == "1":
+                CONFIG["setup_done"] = True
+            return self.send(302, b"", "text/plain", {"Location": q.get("to", "/admin.html"),
+                                                    "Set-Cookie": f"sid={tok}; Path=/; HttpOnly; SameSite=Strict"})
         if p == "/mock":
             with LOCK:
                 if "leak" in q:
@@ -446,7 +473,10 @@ class Handler(BaseHTTPRequestHandler):
                     S["tri"] = q["tri"] == "1"
                 if q.get("contrat") in ("base", "hchp", "ejp", "tempo"):
                     S["contrat"] = q["contrat"]
-                state = {k: S[k] for k in ("leak", "tamper", "tic_lost", "tri", "contrat")}
+                for k in ("standard", "prod"):
+                    if k in q:
+                        S[k] = q[k] == "1"
+                state = {k: S[k] for k in ("leak", "tamper", "tic_lost", "tri", "contrat", "standard", "prod")}
             return self.send(200, state)
         if p == "/api/admin/config":
             if self.guard():
@@ -467,6 +497,15 @@ class Handler(BaseHTTPRequestHandler):
                 self.send(200, {"anomalies": ANOMALIES, "fixes": FIXES, "linky_events": LINKY_EVENTS,
                                 "tic_index_rejected": 2})
             return
+        if p == "/api/admin/backup":
+            if not self.guard():
+                return
+            cfg = {k: v for k, v in CONFIG.items() if k not in ("mqtt_pass_set", "setup_done")}
+            b = {"format": "esphome-backup", "version": 1, "created": int(time.time()), "firmware": "0.1.0-mock",
+                 "config": cfg, "corrections": [{k: v for k, v in f.items() if k != "_a"} for f in FIXES],
+                 "eau": {"index_l": S["water"], "corrections_index": WATER_LOG}}
+            return self.send(200, json.dumps(b, indent=2, ensure_ascii=False).encode(), "application/json",
+                             {"Content-Disposition": f'attachment; filename="esphome_sauvegarde_{time.strftime("%Y-%m-%d")}.json"'})
         if p == "/api/admin/diag":
             if self.guard():
                 self.send(200, diag())
@@ -475,6 +514,8 @@ class Handler(BaseHTTPRequestHandler):
             if not self.guard():
                 return
             recs = {"min": HIST_MIN, "day": HIST_DAY}.get(q.get("res"), HIST_HOUR)
+            frm, to = int(q.get("from", 0)), int(q.get("to", 2**32))
+            recs = [r for r in recs if frm <= r["t"] < to]
             fmt = "%Y-%m-%d" if q.get("res") == "day" else "%Y-%m-%d %H:%M"
             lines = ["date;wh;wh_hc;eau_l;papp_moy_va;papp_max_va;iinst_max_a;index_linky_wh;index_eau_l"]
             lines += [f"{time.strftime(fmt, time.localtime(r['t']))};{r['wh']};{r['hc']};{r['l']};{r['pa']};{r['pm']};0;0;0"
@@ -557,6 +598,24 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/admin/anomalies/linky_clear":
             LINKY_EVENTS.clear()
             return self.send(200, {"ok": True})
+        if p == "/api/admin/mqtt/test":
+            b = self.body_json() or {}
+            time.sleep(1.2)
+            uri = b.get("uri", "")
+            if not uri.startswith(("mqtt://", "mqtts://")):
+                return self.send(200, {"ok": False, "message": "adresse invalide (attendu mqtt://hôte:port ou mqtts://…)"})
+            if "192.168.1.10" not in uri:
+                return self.send(200, {"ok": False, "message": "pas de réponse en 7 s (adresse ou port ?)"})
+            if b.get("user") and b.get("user") != "jeedom":
+                return self.send(200, {"ok": False, "message": "refusé par le broker : utilisateur ou mot de passe incorrect"})
+            return self.send(200, {"ok": True, "message": "connexion réussie"})
+        if p == "/api/admin/restore":
+            b = self.body_json()
+            if not isinstance(b, dict) or b.get("format") != "esphome-backup":
+                return self.send(400, {"error": "not an ESPhome backup"})
+            cfg = {k: v for k, v in (b.get("config") or {}).items() if k in CONFIG and k not in ("mqtt_pass", "setup_done")}
+            CONFIG.update(cfg)
+            return self.send(200, {"ok": True, "reboot_required": False, "corrections": len(b.get("corrections") or [])})
         if p == "/api/admin/leak/ack":
             with LOCK:
                 S["leak"] = []

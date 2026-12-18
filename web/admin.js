@@ -32,9 +32,17 @@ const Admin = {
       $('must_change').classList.add('hidden');
       $('pass_slot').append($('f_pass'));
       $('f_pass').classList.remove('hidden');
-      $('admin').classList.remove('hidden');
-      this.load();
+      this.enter();
     }
+  },
+
+  /* after login: first-boot wizard until it was completed or skipped */
+  async enter() {
+    try { this.cfg = await api('/api/admin/config'); } catch (e) { return; }
+    if (!this.cfg.setup_done) return Wizard.start();
+    $('wizard').classList.add('hidden');
+    $('admin').classList.remove('hidden');
+    if (!this.loaded) { this.loaded = true; this.load(); }
   },
 
   msg(el, text, ok) {
@@ -105,6 +113,12 @@ const Admin = {
     $('b_sd_format').onclick = () => this.sdFormat();
     $('b_sd_remount').onclick = () => this.sdRemount();
     $('b_rescan').onclick = () => this.loadAnomalies(true);
+    $('b_mqtt_test').onclick = () => this.mqttTest();
+    $('b_export').onclick = () => this.exportCsv();
+    $('exp_quick').querySelectorAll('[data-q]').forEach((a) => a.onclick = (e) => { e.preventDefault(); this.exportRange(a.dataset.q); });
+    this.exportRange('month');
+    $('b_restore').onclick = () => this.restore();
+    $('b_wizard').onclick = () => { $('admin').classList.add('hidden'); Wizard.start(); };
     this.cCpu = new Chart($('c_cpu'));
     await this.loadConfig();
     this.refreshLive();
@@ -146,7 +160,7 @@ const Admin = {
       if (!el.name) continue;
       if (el.name === 'pulse_max_rate') { out.pulse_max_rate_x10 = Math.round(parseFloat(el.value || 0) * 10); continue; }
       if (el.type === 'checkbox') out[el.name] = el.checked;
-      else if (el.type === 'number') out[el.name] = Number(el.value);
+      else if (el.type === 'number' || el.dataset.num) out[el.name] = Number(el.value);
       else out[el.name] = el.value;
     }
     const m = f.querySelector('.save .msg');
@@ -198,6 +212,53 @@ const Admin = {
       st('maint', 'Module', this.diagData && this.diagData.time_valid ? 'À l\'heure' : 'Heure inconnue', this.diagData && this.diagData.time_valid ? 'ok' : 'warn',
          this.diagData ? `v${this.diagData.version} · ${this.diagData.ip}` : ''),
     ].join('');
+  },
+
+  /* ---------------------------------------------------------- MQTT test, export, backup */
+  async mqttTest() {
+    const f = $('b_mqtt_test').form;
+    const v = (n) => f.elements[n].value;
+    this.msg('m_mqtt_test', 'Connexion au broker…');
+    $('b_mqtt_test').disabled = true;
+    try {
+      const r = await postJSON('/api/admin/mqtt/test', {uri: v('mqtt_uri'), user: v('mqtt_user'), pass: v('mqtt_pass')});
+      this.msg('m_mqtt_test', (r.ok ? '✓ ' : '✗ ') + r.message, r.ok);
+    } catch (e) { this.msg('m_mqtt_test', e.message, false); }
+    $('b_mqtt_test').disabled = false;
+  },
+
+  exportRange(q) {
+    const now = new Date(), Y = now.getFullYear(), M = now.getMonth();
+    const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    const r = {month: [new Date(Y, M, 1), now], lastmonth: [new Date(Y, M - 1, 1), new Date(Y, M, 0)],
+               year: [new Date(Y, 0, 1), now], lastyear: [new Date(Y - 1, 0, 1), new Date(Y - 1, 11, 31)],
+               all: [null, now]}[q];
+    $('exp_from').value = r[0] ? iso(r[0]) : '';
+    $('exp_to').value = iso(r[1]);
+  },
+
+  exportCsv() {
+    const p = (v, end) => {
+      if (!v) return end ? 4294967295 : 0;
+      const [y, m, d] = v.split('-').map(Number);
+      return new Date(y, m - 1, d + (end ? 1 : 0)).getTime() / 1000;   /* local midnight; "to" is inclusive */
+    };
+    location.href = `/api/admin/export.csv?res=${$('exp_res').value}&from=${p($('exp_from').value)}&to=${p($('exp_to').value, true)}`;
+  },
+
+  async restore() {
+    const f = $('restore_file').files[0];
+    if (!f) return this.msg('m_restore', 'Choisissez un fichier de sauvegarde', false);
+    let b;
+    try { b = JSON.parse(await f.text()); } catch (e) { return this.msg('m_restore', 'Fichier illisible', false); }
+    if (b.format !== 'esphome-backup') return this.msg('m_restore', 'Ce n\'est pas une sauvegarde ESPhome', false);
+    const when = b.created ? new Date(b.created * 1000).toLocaleString('fr-FR') : 'date inconnue';
+    if (!confirm(`Restaurer la sauvegarde du ${when} ?\nRéglages actuels remplacés, ${(b.corrections || []).length} correction(s) réappliquée(s).\nLes mots de passe et l'index d'eau ne sont pas modifiés.`)) return;
+    try {
+      const r = await postJSON('/api/admin/restore', b);
+      this.msg('m_restore', `Restauré ✓ (${r.corrections} correction(s))` + (r.reboot_required ? ' – redémarrez pour les réglages réseau' : ''), true);
+      await this.loadConfig();
+    } catch (e) { this.msg('m_restore', e.message, false); }
   },
 
   /* ---------------------------------------------------------- water index */
@@ -453,7 +514,10 @@ const Admin = {
     $('mqtt_state').textContent = !this.cfg || !this.cfg.mqtt_enabled ? 'désactivé' : d.mqtt_connected ? 'connecté' : 'déconnecté';
     $('mqtt_state').className = 'pill ' + (!this.cfg || !this.cfg.mqtt_enabled ? 'off' : d.mqtt_connected ? 'ok' : 'bad');
     const t = d.tic, tot = t.frames_ok + t.frames_bad;
-    $('tic_stats').innerHTML = '<table>' + [
+    const lk = this.live && this.live.linky;
+    $('tic_stats').innerHTML = (lk ? `<p>Mode <b>${lk.mode === 'standard' ? 'standard (9600 bauds)' : 'historique (1200 bauds)'}</b>` +
+      (this.cfg.tic_mode === 0 ? ' <span class="sub">– détecté automatiquement</span>' : '') +
+      (lk.offre ? ` · offre « ${esc(lk.offre)} »` : '') + '</p>' : '') + '<table>' + [
       ['Trames correctes', fmt0.format(t.frames_ok) + (tot ? ` (${fmt1.format((100 * t.frames_ok) / tot)} %)` : ''),
        'Trames dont tous les groupes ont un checksum valide.'],
       ['Trames avec erreurs', fmt0.format(t.frames_bad), 'Au moins un groupe invalide : les autres groupes de la trame sont quand même utilisés.'],
@@ -469,6 +533,94 @@ const Admin = {
       ['Impulsions eau', `${d.water.pulses_boot} acceptées, ${d.water.rejected} rejetées`],
     ];
     $('diag').innerHTML = '<table>' + kv.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('') + '</table>';
+  },
+};
+
+/* ------------------------------------------------------------ first-boot wizard */
+const Wizard = {
+  step: 0,
+  N: 4,
+
+  async start() {
+    $('admin').classList.add('hidden');
+    $('wizard').classList.remove('hidden');
+    const c = Admin.cfg;
+    $('wz_tic').value = c.tic_mode;
+    $('wz_mqtt').checked = c.mqtt_enabled;
+    $('wz_uri').value = c.mqtt_uri;
+    $('wz_user').value = c.mqtt_user;
+    $('wz_pass').placeholder = c.mqtt_pass_set ? '•••••• (inchangé si vide)' : '';
+    $('wz_ha').checked = c.ha_discovery;
+    $('wz_mqtt').onchange = () => $('wz_mqtt_box').classList.toggle('hidden', !$('wz_mqtt').checked);
+    $('wz_mqtt').onchange();
+    $('wz_next').onclick = () => this.next();
+    $('wz_prev').onclick = () => this.show(this.step - 1);
+    $('wz_skip').onclick = () => this.finish(true);
+    $('wz_test').onclick = async () => {
+      Admin.msg('wz_test_msg', 'Connexion au broker…');
+      try {
+        const r = await postJSON('/api/admin/mqtt/test', {uri: $('wz_uri').value, user: $('wz_user').value, pass: $('wz_pass').value});
+        Admin.msg('wz_test_msg', (r.ok ? '✓ ' : '✗ ') + r.message, r.ok);
+      } catch (e) { Admin.msg('wz_test_msg', e.message, false); }
+    };
+    try {
+      const d = await api('/api/live');
+      $('wz_index_cur').textContent = `Index actuel du module : ${fmt3.format(d.water.index_l / 1000)} m³`;
+      $('wz_tic_state').textContent = d.linky && d.linky.papp !== undefined
+        ? `✓ Linky reçu en mode ${d.linky.mode} (${fmt0.format(d.linky.papp)} VA)`
+        : 'Aucune trame Linky reçue pour l\'instant : vérifiez le câblage du shield, le mode automatique trouvera la bonne vitesse.';
+    } catch (e) { /* ignore */ }
+    this.show(0);
+  },
+
+  show(i) {
+    this.step = Math.max(0, Math.min(this.N - 1, i));
+    document.querySelectorAll('#wizard section[data-step]').forEach((s) => s.classList.toggle('hidden', Number(s.dataset.step) !== this.step));
+    document.querySelectorAll('#wizard .steps span').forEach((s, k) => s.classList.toggle('done', k <= this.step));
+    $('wz_prev').classList.toggle('hidden', this.step === 0);
+    $('wz_skip').classList.toggle('hidden', this.step === this.N - 1);
+    $('wz_next').textContent = this.step === this.N - 1 ? 'Terminer ✓' : 'Suivant →';
+    Admin.msg('wz_msg', '');
+    if (this.step === this.N - 1) {
+      const v = parseFloat($('wz_index').value);
+      $('wz_summary').innerHTML = [
+        v >= 0 ? `Index d'eau : <b>${fmt3.format(v)} m³</b>` : 'Index d\'eau : inchangé',
+        `Linky : mode <b>${$('wz_tic').selectedOptions[0].text.toLowerCase()}</b>`,
+        $('wz_mqtt').checked ? `MQTT : <b>${esc($('wz_uri').value)}</b>${$('wz_ha').checked ? ' + Home Assistant' : ''}` : 'MQTT : désactivé',
+      ].join('<br>');
+    }
+  },
+
+  async next() {
+    if (this.step === 0) {
+      const raw = $('wz_index').value;
+      if (raw !== '') {
+        const v = parseFloat(raw);
+        if (!(v >= 0)) return Admin.msg('wz_msg', 'Index invalide', false);
+      }
+    }
+    if (this.step === 2 && $('wz_mqtt').checked && !/^mqtts?:\/\/./.test($('wz_uri').value)) {
+      return Admin.msg('wz_msg', 'Adresse du broker attendue sous la forme mqtt://adresse:1883', false);
+    }
+    if (this.step < this.N - 1) return this.show(this.step + 1);
+    this.finish(false);
+  },
+
+  async finish(skipped) {
+    try {
+      if (!skipped) {
+        const raw = $('wz_index').value;
+        if (raw !== '') await postJSON('/api/admin/water/index', {liters: Math.round(parseFloat(raw) * 1000), confirm: true});
+        const cfg = {tic_mode: Number($('wz_tic').value), mqtt_enabled: $('wz_mqtt').checked, ha_discovery: $('wz_ha').checked};
+        if ($('wz_mqtt').checked) Object.assign(cfg, {mqtt_uri: $('wz_uri').value, mqtt_user: $('wz_user').value, mqtt_pass: $('wz_pass').value});
+        await postJSON('/api/admin/config', cfg);
+      }
+      await postJSON('/api/admin/config', {setup_done: true});
+    } catch (e) { return Admin.msg('wz_msg', 'Erreur : ' + e.message, false); }
+    $('wz_pass').value = '';
+    await Admin.enter();
+    if (Admin.loaded) { await Admin.loadConfig(); Admin.refreshLive(); Admin.loadLog(); }
+    Admin.showTab('apercu');
   },
 };
 

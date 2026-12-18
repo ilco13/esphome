@@ -33,6 +33,9 @@ States are also published immediately when an alarm changes.
   * Percentages are rounded to 1 decimal.
 * Tempo: also `couleur` (`bleu`/`blanc`/`rouge`, today's colour), `demain` (`BLEU`/`BLAN`/`ROUG`/`----`) and the six `BBRxxxxx` indexes.
 * Three-phase meters: `iinst` / `imax` are arrays `[L1,L2,L3]`, plus `pmax` and `ppot`.
+* `mode`: `historique` (1200 bauds) or `standard` (9600 bauds), detected automatically unless forced in the settings.
+* Mode standard only: `offre` (supplier offer, e.g. `TEMPO`), `libelle_tarif`, and `tension` (V, an array on three-phase meters).
+* Meters that count injected energy (solar): `injection_wh` (total, Wh) and `papp_injectee` (VA).
 * All energies are in **Wh**.
 * Linky indexes that go backwards, or rise faster than the subscribed power allows (a transmission error that got past the checksum), are discarded. The previous values are kept.
 
@@ -59,3 +62,20 @@ States are also published immediately when an alarm changes.
    * `esphome/eau` → `index_m3`, `flow_lpm`, `today_l`, `leak`
    * `esphome/status` → online / offline
 3. For leak notifications, trigger a scenario on `esphome/alarm` when `type == "leak"` and `active == true`.
+
+## Home Assistant
+
+With "Home Assistant – découverte automatique" enabled (the default), the module publishes retained
+[MQTT discovery](https://www.home-assistant.io/integrations/mqtt/#mqtt-discovery) messages under
+`homeassistant/<sensor|binary_sensor>/esphome_<mac>/<key>/config`. The "ESPhome" device then shows
+up without any YAML:
+
+* electricity: apparent power, Linky total index, today / this month (kWh), current, tariff period,
+  one index per tariff period (HC, HP, Tempo colours…), share of off-peak hours, Tempo colour of today
+  and tomorrow, voltage (mode standard), injected energy and power (producers);
+* water: index (m³), flow, today / this month (L), leak and IZAR tamper (binary sensors);
+* connectivity of the Linky (binary sensor). Availability follows `<base>/status`.
+
+Energy sensors use `state_class: total_increasing`, so they can be added directly to the Energy
+dashboard (electricity: "Index Linky" or the per-period indexes; water: "Index eau").
+Turning the option off removes the entities (empty retained messages).

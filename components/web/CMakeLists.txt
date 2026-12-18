@@ -10,7 +10,8 @@ idf_component_register(
 set(WEB_SRC_DIR "${CMAKE_CURRENT_LIST_DIR}/../../web")
 set(GZIP_TOOL "${CMAKE_CURRENT_LIST_DIR}/../../tools/gzip_asset.py")
 idf_build_get_property(python PYTHON)
-foreach(f index.html admin.html app.css app.js admin.js)
+foreach(f index.html admin.html app.css app.js admin.js manifest.webmanifest sw.js
+          icon.svg icon-192.png icon-512.png icon-maskable.png apple-touch-icon.png)
     set(src "${WEB_SRC_DIR}/${f}")
     set(gz "${CMAKE_CURRENT_BINARY_DIR}/${f}.gz")
     add_custom_command(

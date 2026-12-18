@@ -20,7 +20,8 @@ typedef struct {
     tic_data_t tic;
     tic_stats_t tic_stats;
     uint32_t tic_idx_rejected;  /* frames whose indexes were implausible (kept the previous ones) */
-    uint32_t tic_rebase_seq;    /* bumped when a new index baseline is accepted (meter change...) */
+    uint32_t tic_rebase_seq;
+    bool tic_standard;          /* reader currently in mode standard (9600 bd) */    /* bumped when a new index baseline is accepted (meter change...) */
 
     /* ---- water ---- */
     uint64_t water_index_l;     /* meter index, litres */

@@ -13,6 +13,7 @@
 #include "esp_app_desc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/event_groups.h"
 
 static const char *TAG = "mqtt";
 static esp_mqtt_client_handle_t s_client;
@@ -68,6 +69,183 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
+/* ------------------------------------------------------------ Home Assistant discovery */
+
+static char s_devid[24];
+
+typedef struct {
+    const char *comp;     /* sensor / binary_sensor */
+    const char *key;
+    const char *name;
+    const char *topic;    /* linky / eau */
+    const char *tpl;
+    const char *unit, *dclass, *sclass, *icon;
+} ha_ent_t;
+
+static void ha_publish(const ha_ent_t *e, bool enable)
+{
+    char t[160];
+    snprintf(t, sizeof t, "%s/%s/%s/%s/config", s_cfg.ha_prefix, e->comp, s_devid, e->key);
+    if (!enable) {                     /* empty retained payload removes the entity */
+        esp_mqtt_client_enqueue(s_client, t, "", 0, 1, 1, true);
+        return;
+    }
+    char buf[96];
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "name", e->name);
+    snprintf(buf, sizeof buf, "%s_%s", s_devid, e->key);
+    cJSON_AddStringToObject(o, "unique_id", buf);
+    snprintf(buf, sizeof buf, "esphome_%s", e->key);
+    cJSON_AddStringToObject(o, "object_id", buf);
+    snprintf(buf, sizeof buf, "%s/%s", s_cfg.mqtt_base, e->topic);
+    cJSON_AddStringToObject(o, "state_topic", buf);
+    cJSON_AddStringToObject(o, "value_template", e->tpl);
+    cJSON_AddStringToObject(o, "availability_topic", s_lwt_topic);
+    if (e->unit) cJSON_AddStringToObject(o, "unit_of_measurement", e->unit);
+    if (e->dclass) cJSON_AddStringToObject(o, "device_class", e->dclass);
+    if (e->sclass) cJSON_AddStringToObject(o, "state_class", e->sclass);
+    if (e->icon) cJSON_AddStringToObject(o, "icon", e->icon);
+    cJSON *d = cJSON_AddObjectToObject(o, "device");
+    cJSON_AddItemToObject(d, "identifiers", cJSON_CreateStringArray((const char *[]){s_devid}, 1));
+    cJSON_AddStringToObject(d, "name", "ESPhome");
+    cJSON_AddStringToObject(d, "manufacturer", "DIY");
+    cJSON_AddStringToObject(d, "model", "Waveshare ESP32-P4-ETH · Linky + eau");
+    cJSON_AddStringToObject(d, "sw_version", esp_app_get_description()->version);
+    char ip[16];
+    net_get_ip(ip, sizeof ip);
+    snprintf(buf, sizeof buf, "http://%s/", ip);
+    cJSON_AddStringToObject(d, "configuration_url", buf);
+    char *js = cJSON_PrintUnformatted(o);
+    cJSON_Delete(o);
+    if (js) {
+        esp_mqtt_client_enqueue(s_client, t, js, 0, 1, 1, true);
+        cJSON_free(js);
+    }
+}
+
+/* Entities depend on the contract (index names, HC share, Tempo colour) and on
+ * production; they are (re)published on connection and when these change. */
+static void ha_discovery(const meter_state_t *st)
+{
+    bool on = s_cfg.ha_discovery;
+    const tic_data_t *t = &st->tic;
+    int tariff = st->tic_valid ? meter_tic_tariff(t) : 0;
+
+    static const ha_ent_t FIXED[] = {
+        {"sensor", "papp", "Puissance apparente", "linky", "{{ value_json.papp }}", "VA", "apparent_power", "measurement", NULL},
+        {"sensor", "linky_total", "Index Linky", "linky", "{{ (value_json.total_wh / 1000) | round(3) }}", "kWh", "energy", "total_increasing", NULL},
+        {"sensor", "linky_today", "Électricité aujourd'hui", "linky", "{{ (value_json.today.wh / 1000) | round(3) }}", "kWh", "energy", "total_increasing", NULL},
+        {"sensor", "linky_month", "Électricité ce mois", "linky", "{{ (value_json.month.wh / 1000) | round(1) }}", "kWh", "energy", "total_increasing", NULL},
+        {"sensor", "iinst", "Intensité", "linky", "{{ value_json.iinst if value_json.iinst is number else value_json.iinst | max }}", "A", "current", "measurement", NULL},
+        {"sensor", "periode", "Période tarifaire", "linky", "{{ value_json.periode | default('') }}", NULL, NULL, NULL, "mdi:clock-outline"},
+        {"binary_sensor", "linky_ok", "Linky", "linky", "{{ 'ON' if value_json.ok else 'OFF' }}", NULL, "connectivity", NULL, NULL},
+        {"sensor", "eau_index", "Index eau", "eau", "{{ value_json.index_m3 }}", "m³", "water", "total_increasing", NULL},
+        {"sensor", "eau_debit", "Débit eau", "eau", "{{ value_json.flow_lpm }}", "L/min", "volume_flow_rate", "measurement", NULL},
+        {"sensor", "eau_today", "Eau aujourd'hui", "eau", "{{ value_json.today_l }}", "L", "water", "total_increasing", NULL},
+        {"sensor", "eau_month", "Eau ce mois", "eau", "{{ value_json.month_l }}", "L", "water", "total_increasing", NULL},
+        {"binary_sensor", "fuite", "Fuite d'eau", "eau", "{{ 'ON' if value_json.leak else 'OFF' }}", NULL, "moisture", NULL, NULL},
+        {"binary_sensor", "izar_alarme", "Alarme module IZAR", "eau", "{{ 'ON' if value_json.tamper else 'OFF' }}", NULL, "tamper", NULL, NULL},
+    };
+    for (size_t i = 0; i < sizeof FIXED / sizeof FIXED[0]; i++) ha_publish(&FIXED[i], on);
+
+    ha_ent_t hc = {"sensor", "hc_pct_today", "Part heures creuses aujourd'hui", "linky",
+                   "{{ value_json.today.hc_pct }}", "%", NULL, "measurement", "mdi:percent"};
+    ha_publish(&hc, on && tariff >= 2);
+    ha_ent_t col = {"sensor", "tempo_couleur", "Couleur Tempo", "linky", "{{ value_json.couleur | default('') }}",
+                    NULL, NULL, NULL, "mdi:palette"};
+    ha_publish(&col, on && tariff == 4);
+    ha_ent_t dem = {"sensor", "tempo_demain", "Couleur Tempo demain", "linky",
+                    "{{ {'BLEU':'bleu','BLAN':'blanc','ROUG':'rouge'}.get(value_json.demain, 'inconnue') }}", NULL, NULL, NULL, "mdi:palette-outline"};
+    ha_publish(&dem, on && tariff == 4);
+    ha_ent_t inj = {"sensor", "injection", "Énergie injectée", "linky", "{{ (value_json.injection_wh / 1000) | round(3) }}",
+                    "kWh", "energy", "total_increasing", "mdi:solar-power"};
+    ha_publish(&inj, on && t->producer);
+    ha_ent_t pinj = {"sensor", "papp_injectee", "Puissance injectée", "linky", "{{ value_json.papp_injectee }}",
+                     "VA", "apparent_power", "measurement", "mdi:solar-power"};
+    ha_publish(&pinj, on && t->producer);
+    ha_ent_t u = {"sensor", "tension", "Tension", "linky",
+                  "{{ value_json.tension if value_json.tension is number else value_json.tension[0] }}", "V", "voltage", "measurement", NULL};
+    ha_publish(&u, on && t->standard);
+
+    /* one sensor per index (HC, HP, Tempo colours...) for the energy dashboard */
+    static const char *const NAMES[TIC_IDX_COUNT] = {
+        "Index base", "Index heures creuses", "Index heures pleines", "Index heures normales", "Index pointe mobile",
+        "Index HC bleu", "Index HP bleu", "Index HC blanc", "Index HP blanc", "Index HC rouge", "Index HP rouge"};
+    for (int i = 0; i < TIC_IDX_COUNT; i++) {
+        char key[24], tpl[64];
+        snprintf(key, sizeof key, "idx_%s", tic_index_labels[i]);
+        for (char *c = key; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+        snprintf(tpl, sizeof tpl, "{{ (value_json.index.%s / 1000) | round(3) }}", tic_index_labels[i]);
+        ha_ent_t e = {"sensor", key, NAMES[i], "linky", tpl, "kWh", "energy", "total_increasing", NULL};
+        ha_publish(&e, on && (t->index_present & (1u << i)) && tariff != 1);   /* base: = Index Linky */
+    }
+    ESP_LOGI(TAG, "Home Assistant discovery %s", on ? "published" : "removed");
+}
+
+/* ------------------------------------------------------------ broker test */
+
+#define T_OK   BIT0
+#define T_FAIL BIT1
+
+typedef struct {
+    EventGroupHandle_t eg;
+    int rc;               /* CONNACK return code, or -1 for a transport error */
+    int sock_errno;
+} test_ctx_t;
+
+static void on_test_event(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+    test_ctx_t *c = arg;
+    esp_mqtt_event_handle_t ev = data;
+    if (id == MQTT_EVENT_CONNECTED) xEventGroupSetBits(c->eg, T_OK);
+    else if (id == MQTT_EVENT_ERROR && ev->error_handle) {
+        if (ev->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED)
+            c->rc = ev->error_handle->connect_return_code;
+        else c->sock_errno = ev->error_handle->esp_transport_sock_errno;
+        xEventGroupSetBits(c->eg, T_FAIL);
+    } else if (id == MQTT_EVENT_DISCONNECTED) xEventGroupSetBits(c->eg, T_FAIL);
+}
+
+bool mqtt_pub_test(const char *uri, const char *user, const char *pass, char *msg, size_t msz)
+{
+    app_config_t cfg;
+    app_config_get(&cfg);
+    if (!pass || !pass[0]) pass = cfg.mqtt_pass;     /* empty: the stored password */
+    char cid[48];
+    snprintf(cid, sizeof cid, "%s-test", cfg.mqtt_client_id);
+    test_ctx_t c = {.eg = xEventGroupCreate(), .rc = 0};
+    if (!c.eg) { snprintf(msg, msz, "mémoire insuffisante"); return false; }
+    esp_mqtt_client_config_t mc = {
+        .broker.address.uri = uri,
+        .credentials.client_id = cid,
+        .credentials.username = user && user[0] ? user : NULL,
+        .credentials.authentication.password = pass && pass[0] ? pass : NULL,
+        .network.disable_auto_reconnect = true,
+        .network.timeout_ms = 5000,
+        .task.priority = 5,
+    };
+    esp_mqtt_client_handle_t cl = esp_mqtt_client_init(&mc);
+    if (!cl) {
+        vEventGroupDelete(c.eg);
+        snprintf(msg, msz, "adresse invalide (attendu mqtt://hôte:port ou mqtts://…)");
+        return false;
+    }
+    esp_mqtt_client_register_event(cl, ESP_EVENT_ANY_ID, on_test_event, &c);
+    esp_mqtt_client_start(cl);
+    EventBits_t b = xEventGroupWaitBits(c.eg, T_OK | T_FAIL, pdFALSE, pdFALSE, pdMS_TO_TICKS(7000));
+    esp_mqtt_client_stop(cl);
+    esp_mqtt_client_destroy(cl);
+    vEventGroupDelete(c.eg);
+    if (b & T_OK) { snprintf(msg, msz, "connexion réussie"); return true; }
+    static const char *const RC[] = {"", "version du protocole refusée", "identifiant client refusé",
+                                     "broker indisponible", "utilisateur ou mot de passe incorrect", "accès non autorisé"};
+    if (c.rc > 0 && c.rc <= 5) snprintf(msg, msz, "refusé par le broker : %s", RC[c.rc]);
+    else if (c.sock_errno) snprintf(msg, msz, "broker injoignable (erreur réseau %d)", c.sock_errno);
+    else if (b & T_FAIL) snprintf(msg, msz, "connexion fermée par le broker");
+    else snprintf(msg, msz, "pas de réponse en 7 s (adresse ou port ?)");
+    return false;
+}
+
 static void client_stop(void)
 {
     if (!s_client) return;
@@ -82,6 +260,11 @@ static void client_start(void)
     app_config_get(&s_cfg);
     if (!s_cfg.mqtt_enabled || !s_cfg.mqtt_uri[0]) return;
     topic(s_lwt_topic, sizeof s_lwt_topic, "status");
+    char mac[18];
+    net_get_mac(mac, sizeof mac);
+    int k = snprintf(s_devid, sizeof s_devid, "esphome_");
+    for (const char *m = mac; *m && k < (int)sizeof s_devid - 1; m++) if (*m != ':') s_devid[k++] = (char)(*m | 0x20);
+    s_devid[k] = 0;
     esp_mqtt_client_config_t mc = {
         .broker.address.uri = s_cfg.mqtt_uri,
         .credentials.client_id = s_cfg.mqtt_client_id,
@@ -129,7 +312,9 @@ static void mqtt_task(void *arg)
     uint8_t prev_leak = 0;
     bool prev_tamper = false, prev_lost = false;
     uint32_t prev_seq = 0;
-    bool first = true;
+    bool first = true, was_connected = false;
+    int ha_tariff = -1;
+    bool ha_prod = false, ha_std = false;
 
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(500));
@@ -139,10 +324,19 @@ static void mqtt_task(void *arg)
             client_start();
             first = true;
         }
-        if (!s_connected) continue;
+        if (!s_connected) { was_connected = false; continue; }
 
         meter_state_t st;
         meter_state_get(&st);
+
+        int tariff = st.tic_valid ? meter_tic_tariff(&st.tic) : 0;
+        if (!was_connected || tariff != ha_tariff || st.tic.producer != ha_prod || st.tic.standard != ha_std) {
+            was_connected = true;
+            ha_tariff = tariff;
+            ha_prod = st.tic.producer;
+            ha_std = st.tic.standard;
+            ha_discovery(&st);
+        }
 
         if (st.alarm_seq != prev_seq || first) {
             prev_seq = st.alarm_seq;

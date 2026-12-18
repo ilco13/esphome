@@ -38,13 +38,37 @@ class Chart {
   constructor(el) {
     this.el = el;
     this.canvas = document.createElement('canvas');
+    this.canvas.title = 'Glisser pour zoomer · double-clic pour revenir';
     this.tip = document.createElement('div');
     this.tip.className = 'tip';
-    el.append(this.canvas, this.tip);
-    this.opts = null;
-    this.canvas.addEventListener('mousemove', (e) => this.hover(e));
-    this.canvas.addEventListener('mouseleave', () => { this.tip.style.display = 'none'; });
-    new ResizeObserver(() => this.opts && this.draw(this.opts)).observe(el);
+    this.sel = document.createElement('div');
+    this.sel.className = 'sel';
+    this.unzoomBtn = document.createElement('button');
+    this.unzoomBtn.className = 'btn small unzoom';
+    this.unzoomBtn.textContent = '⤢ Tout afficher';
+    this.unzoomBtn.onclick = () => this.unzoom();
+    el.append(this.canvas, this.tip, this.sel, this.unzoomBtn);
+    this.full = null;       /* data as given to draw() */
+    this.opts = null;       /* visible part */
+    this.zoom = null;       /* [x0, x1] values (timestamps) of the visible range */
+    this.drag = null;
+    const c = this.canvas;
+    c.addEventListener('mousemove', (e) => { this.dragMove(e); this.hover(e); });
+    c.addEventListener('mouseleave', () => { this.tip.style.display = 'none'; });
+    c.addEventListener('mousedown', (e) => { if (e.button === 0) this.dragStart(e); });
+    window.addEventListener('mouseup', (e) => this.dragEnd(e));
+    c.addEventListener('dblclick', () => this.unzoom());
+    /* touch: horizontal swipe selects, vertical scroll still scrolls the page */
+    c.addEventListener('touchstart', (e) => { if (e.touches.length === 1) this.dragStart(e.touches[0], true); }, {passive: true});
+    c.addEventListener('touchmove', (e) => {
+      if (!this.drag || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      if (!this.drag.axis) this.drag.axis = Math.abs(t.clientX - this.drag.cx) > Math.abs(t.clientY - this.drag.cy) ? 'x' : 'y';
+      if (this.drag.axis === 'x') { e.preventDefault(); this.dragMove(t); this.hover(t); } else this.drag = null;
+    }, {passive: false});
+    c.addEventListener('touchend', (e) => this.dragEnd(e.changedTouches[0]));
+    new ResizeObserver(() => this.full && this.render()).observe(el);
+    Chart.all.push(this);
   }
 
   static niceMax(v) {
@@ -55,6 +79,61 @@ class Chart {
   }
 
   draw(opts) {
+    if (this.full && this.full.x !== opts.x && this.zoom && opts.x.length &&
+        (this.zoom[1] < opts.x[0] || this.zoom[0] > opts.x[opts.x.length - 1])) this.zoom = null;  /* other period */
+    this.full = opts;
+    this.render();
+  }
+
+  unzoom() { this.zoom = null; this.render(); if (this.onzoom) this.onzoom(null); }
+
+  /* index under the pointer */
+  idx(clientX) {
+    const r = this.canvas.getBoundingClientRect();
+    const {L, pw, n} = this.geom;
+    return Math.min(n - 1, Math.max(0, Math.floor(((clientX - r.left - L) / pw) * n)));
+  }
+
+  dragStart(e, touch) {
+    if (!this.geom || this.geom.n < 3) return;
+    this.drag = {i0: this.idx(e.clientX), cx: e.clientX, cy: e.clientY, touch, axis: touch ? null : 'x'};
+  }
+
+  dragMove(e) {
+    if (!this.drag || !this.geom) return;
+    const {L, pw, n} = this.geom;
+    const i1 = this.idx(e.clientX), a = Math.min(this.drag.i0, i1), b = Math.max(this.drag.i0, i1);
+    this.drag.i1 = i1;
+    if (b - a < 1) { this.sel.style.display = 'none'; return; }
+    this.sel.style.display = 'block';
+    this.sel.style.left = L + (a / n) * pw + 'px';
+    this.sel.style.width = ((b - a + 1) / n) * pw + 'px';
+  }
+
+  dragEnd() {
+    const d = this.drag;
+    this.drag = null;
+    this.sel.style.display = 'none';
+    if (!d || d.i1 === undefined) return;
+    const a = Math.min(d.i0, d.i1), b = Math.max(d.i0, d.i1);
+    if (b - a < 2) return;               /* a click, not a selection */
+    const x = this.opts.x;
+    this.zoom = [x[a], x[b]];
+    this.render();
+    if (this.onzoom) this.onzoom(this.zoom);
+  }
+
+  render() {
+    const f = this.full;
+    if (!f) return;
+    let opts = f;
+    if (this.zoom) {
+      let a = f.x.findIndex((v) => v >= this.zoom[0]), b = -1;
+      for (let i = f.x.length - 1; i >= 0; i--) if (f.x[i] <= this.zoom[1]) { b = i; break; }
+      if (a < 0 || b < a) this.zoom = null;
+      else opts = Object.assign({}, f, {x: f.x.slice(a, b + 1), series: f.series.map((s) => Object.assign({}, s, {data: s.data.slice(a, b + 1)}))});
+    }
+    this.unzoomBtn.style.display = this.zoom ? 'block' : 'none';
     this.opts = opts;
     const dpr = window.devicePixelRatio || 1;
     const w = this.el.clientWidth, h = this.el.clientHeight;
@@ -85,7 +164,6 @@ class Chart {
     }
     ymax = opts.ymax || Chart.niceMax(ymax * 1.05);
     const y = (v) => T + ph - (v / ymax) * ph;
-    /* grid */
     g.strokeStyle = line;
     g.fillStyle = muted;
     g.lineWidth = 1;
@@ -95,12 +173,10 @@ class Chart {
       g.beginPath(); g.moveTo(L, yy); g.lineTo(L + pw, yy); g.stroke();
       g.fillText(opts.fmtY(v), L - 6, yy + 4);
     }
-    /* x labels */
     g.textAlign = 'center';
     const bw = pw / n;
     const step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(pw / 90))));
     for (let i = 0; i < n; i += step) g.fillText(opts.fmtX(opts.x[i]), L + (i + 0.5) * bw, h - 8);
-    /* bars (stacked) */
     const base = new Array(n).fill(0);
     for (const s of opts.series.filter((s) => s.type === 'bar')) {
       g.fillStyle = s.color;
@@ -113,7 +189,6 @@ class Chart {
         base[i] += v;
       }
     }
-    /* lines */
     for (const s of opts.series.filter((s) => s.type === 'line')) {
       g.strokeStyle = s.color;
       g.lineWidth = 1.5;
@@ -142,6 +217,52 @@ class Chart {
     this.tip.style.top = '8px';
   }
 }
+Chart.all = [];
+
+/* ------------------------------------------------------------------ theme, install, offline */
+const Theme = {
+  ICON: {auto: '◐', light: '☀︎', dark: '☾'},
+  NAME: {auto: 'automatique', light: 'clair', dark: 'sombre'},
+  init() {
+    const b = document.getElementById('theme');
+    if (!b) return;
+    const show = () => {
+      const t = document.documentElement.dataset.theme || 'auto';
+      b.innerHTML = `${this.ICON[t]}<span class="lbl">${this.NAME[t].replace(/^./, (c) => c.toUpperCase())}</span>`;
+      b.title = `Thème ${this.NAME[t]} (cliquer pour changer)`;
+    };
+    b.onclick = () => {
+      const order = ['auto', 'light', 'dark'];
+      const t = order[(order.indexOf(document.documentElement.dataset.theme || 'auto') + 1) % 3];
+      document.documentElement.dataset.theme = t;
+      localStorage.setItem('theme', t);
+      show();
+      this.redraw();
+    };
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.redraw());
+    show();
+  },
+  redraw() {
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', cssVar('--card'));
+    Chart.all.forEach((c) => c.render());
+    window.dispatchEvent(new Event('themechange'));
+  },
+};
+
+function setupApp() {
+  Theme.init();
+  /* "Installer" button where the browser allows it (Chrome / Edge, HTTPS or localhost) */
+  let prompt = null;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    prompt = e;
+    document.getElementById('install')?.classList.remove('hidden');
+  });
+  const ib = document.getElementById('install');
+  if (ib) ib.onclick = async () => { if (prompt) { prompt.prompt(); await prompt.userChoice; prompt = null; ib.classList.add('hidden'); } };
+  if ('serviceWorker' in navigator && window.isSecureContext) navigator.serviceWorker.register('/sw.js').catch(() => {});
+}
+document.addEventListener('DOMContentLoaded', setupApp);
 
 function legend(el, series) {
   el.innerHTML = series.map((s) => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join('');
@@ -205,10 +326,16 @@ const Dashboard = {
   start() {
     this.cElec = new Chart($('c_elec'));
     this.cWater = new Chart($('c_water'));
+    this.cStandby = new Chart($('c_standby'));
+    /* zooming one history chart zooms the other */
+    this.cElec.onzoom = (z) => { this.cWater.zoom = z; this.cWater.render(); };
+    this.cWater.onzoom = (z) => { this.cElec.zoom = z; this.cElec.render(); };
+    window.addEventListener('themechange', () => { this.loadHistory(); this.loadStandby(); this.renderTotals(); });
     document.querySelectorAll('#tabs button[data-r]').forEach((b) => b.onclick = () => {
       document.querySelectorAll('#tabs button[data-r]').forEach((x) => x.classList.toggle('active', x === b));
       this.res = b.dataset.r;
       this.offset = 0;
+      this.cElec.zoom = this.cWater.zoom = null;
       this.loadHistory();
     });
     $('h_prev').onclick = () => { this.offset++; this.loadHistory(); };
@@ -223,8 +350,9 @@ const Dashboard = {
     this.connect();
     this.loadHistory();
     this.loadTotals();
+    this.loadStandby();
     setInterval(() => { if (this.offset === 0) this.loadHistory(); }, 60000);
-    setInterval(() => this.loadTotals(), 300000);
+    setInterval(() => { this.loadTotals(); this.loadStandby(); }, 300000);
     const tick = () => {
       const n = new Date();
       const d = n.toLocaleDateString('fr-FR', {weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'});
@@ -307,6 +435,10 @@ const Dashboard = {
       $('l_today').textContent = kwh(l.today && l.today.wh);
       $('l_month').textContent = kwh(l.month && l.month.wh);
       $('l_year').textContent = fmt0.format(((l.year && l.year.wh) || 0) / 1000);
+      if (this.daily && this.daily.n) {   /* last 365 days, for the standby share */
+        const from = Date.now() / 1000 - 365 * 86400;
+        this.lastYearWh = this.daily.t.reduce((a, t, i) => a + (t >= from ? this.daily.wh[i] : 0), 0);
+      }
       $('l_today_split').innerHTML = this.splitHtml(l.today);
       $('l_month_split').innerHTML = this.splitHtml(l.month);
       $('l_year_split').innerHTML = this.splitHtml(l.year);
@@ -317,7 +449,15 @@ const Dashboard = {
         $('split_rows').innerHTML = [['Aujourd\'hui', l.today], ['Ce mois', l.month], ['Cette année', l.year]]
           .map(([n, p]) => `<div class="splitrow"><b>${n}</b><div class="txt">${this.splitHtml(p, true)}</div></div>`).join('');
       }
-      $('indexes').innerHTML = Object.entries(l.index || {})
+      $('prod_tile').classList.toggle('hidden', l.injection_wh === undefined);
+      if (l.injection_wh !== undefined) {
+        $('prod_va').textContent = fmt0.format(l.papp_injectee || 0);
+        $('prod_sub').textContent = `Total injecté ${fmt3.format(l.injection_wh / 1000)} kWh`;
+      }
+      const extra = [];
+      if (l.mode === 'standard') extra.push('TIC standard' + (l.offre ? ` · ${l.offre}` : ''));
+      if (l.tension !== undefined) extra.push(`${Array.isArray(l.tension) ? l.tension.join(' / ') : l.tension} V`);
+      $('indexes').innerHTML = (extra.length ? `<span class="sub">${extra.join(' · ')}</span><br>` : '') + Object.entries(l.index || {})
         .map(([k, v]) => `${INDEX_LABEL[k] || k} : <b>${fmt3.format(v / 1000)}</b> kWh` + (k === l.index_courant ? ' ◀' : ''))
         .join('<br>');
     }
@@ -405,6 +545,88 @@ const Dashboard = {
     try { this.daily = await api('/api/history?res=day&from=0'); } catch (e) { return; }
     if (!this.contrat && TARIFF_NUM[this.daily.tariff]) this.setContrat(TARIFF_NUM[this.daily.tariff]);
     this.renderTotals();
+    this.renderCompare();
+  },
+
+  /* this month / last month / this year against the same days one year earlier */
+  renderCompare() {
+    const d = this.daily;
+    if (!d || !d.n) { $('compare').textContent = 'Pas encore de données'; return; }
+    const day0 = (y, m, dd) => new Date(y, m, dd).getTime() / 1000;
+    const now = new Date();
+    const Y = now.getFullYear(), M = now.getMonth(), D = now.getDate();
+    const sum = (from, to) => {           /* [from, to) in seconds */
+      const r = {wh: 0, l: 0, n: 0};
+      d.t.forEach((t, i) => { if (t >= from && t < to) { r.wh += d.wh[i]; r.l += d.l[i]; r.n++; } });
+      return r;
+    };
+    const rows = [];
+    const add = (label, a0, a1, b0, b1) => rows.push([label, sum(a0, a1), sum(b0, b1)]);
+    const mname = (m, y) => new Date(y, m, 1).toLocaleDateString('fr-FR', {month: 'long'});
+    if (D > 1) add(`${mname(M, Y)} (du 1er au ${D - 1})`, day0(Y, M, 1), day0(Y, M, D), day0(Y - 1, M, 1), day0(Y - 1, M, D));
+    add(`${mname(M - 1, Y)} ${new Date(Y, M - 1, 1).getFullYear()}`, day0(Y, M - 1, 1), day0(Y, M, 1), day0(Y - 1, M - 1, 1), day0(Y - 1, M, 1));
+    if (M > 0 || D > 1) add(`${Y} jusqu'à hier`, day0(Y, 0, 1), day0(Y, M, D), day0(Y - 1, 0, 1), day0(Y - 1, M, D));
+    add(`${Y - 1} complète`, day0(Y - 1, 0, 1), day0(Y, 0, 1), day0(Y - 2, 0, 1), day0(Y - 1, 0, 1));
+    const delta = (a, b) => {
+      if (!b) return '<span class="sub">–</span>';
+      const p = (100 * (a - b)) / b;
+      const cls = p > 3 ? 'up' : p < -3 ? 'down' : 'same';
+      return `<span class="delta ${cls}">${p > 0 ? '▲ +' : p < 0 ? '▼ ' : ''}${fmt1.format(p)} %</span>`;
+    };
+    const ok = (r) => r[1].n && r[2].n;
+    const html = rows.filter(ok).map(([lbl, a, b]) => `<tr><td>${lbl.charAt(0).toUpperCase() + lbl.slice(1)}</td>` +
+      `<td>${kwh(a.wh)} <span class="sub">/ ${kwh(b.wh)}</span><br>${delta(a.wh, b.wh)}</td>` +
+      `<td>${fmt1.format(a.l / 1000)} <span class="sub">/ ${fmt1.format(b.l / 1000)}</span><br>${delta(a.l, b.l)}</td></tr>`).join('');
+    $('compare').innerHTML = html
+      ? '<table class="cmp"><tr><th>Période</th><th>Électricité (kWh)<br><small>cette année / l\'an dernier</small></th>' +
+        '<th>Eau (m³)<br><small>cette année / l\'an dernier</small></th></tr>' + html + '</table>'
+      : '<p class="sub">La comparaison sera disponible après une année d\'historique.</p>';
+  },
+
+  /* minimum nightly power (standby) and night water use, last 30 nights */
+  async loadStandby() {
+    const now = Math.floor(Date.now() / 1000);
+    let d;
+    try { d = await api(`/api/history?res=hour&from=${now - 31 * 86400}&to=${now + 1}`); } catch (e) { return; }
+    const nights = new Map();             /* key: date of the night (morning) */
+    d.t.forEach((t, i) => {
+      const dt = new Date(t * 1000), h = dt.getHours();
+      if (h < 1 || h >= 5) return;
+      const k = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime() / 1000;
+      const r = nights.get(k) || {min: Infinity, l: 0, n: 0};
+      if (d.f[i] & 1 && d.pa[i] > 0) r.min = Math.min(r.min, d.pa[i]);
+      r.l += d.l[i];
+      r.n++;
+      nights.set(k, r);
+    });
+    const keys = [...nights.keys()].sort((a, b) => a - b).filter((k) => nights.get(k).n >= 3);
+    if (!keys.length) { $('standby').innerHTML = '<p class="sub">Disponible après la première nuit complète.</p>'; return; }
+    const mins = keys.map((k) => nights.get(k).min).map((v) => (v === Infinity ? 0 : v));
+    const last7 = mins.slice(-7).filter((v) => v > 0).sort((a, b) => a - b);
+    const talon = last7.length ? last7[Math.floor(last7.length / 2)] : 0;
+    const prev = mins.slice(0, -7).filter((v) => v > 0).sort((a, b) => a - b);
+    const talonPrev = prev.length ? prev[Math.floor(prev.length / 2)] : 0;
+    const kwhYear = (talon * 8760) / 1000;
+    const yearWh = this.lastYearWh || 0;
+    const waterNights = keys.map((k) => nights.get(k).l);
+    const wet = waterNights.filter((v) => v > 0).length;
+    const avgNight = waterNights.reduce((a, b) => a + b, 0) / waterNights.length;
+    let trend = '';
+    if (talonPrev) {
+      const p = (100 * (talon - talonPrev)) / talonPrev;
+      trend = Math.abs(p) < 5 ? ' · stable' : ` · <span class="delta ${p > 0 ? 'up' : 'down'}">${p > 0 ? '▲ +' : '▼ '}${fmt0.format(p)} %</span> par rapport aux semaines précédentes`;
+    }
+    $('standby').innerHTML =
+      `<p><span class="bigval">${fmt0.format(talon)} VA</span> en permanence${trend}<br>` +
+      `<span class="sub">≈ ${fmt0.format(kwhYear)} kWh par an` + (yearWh ? ` (${fmt0.format((100 * kwhYear * 1000) / yearWh)} % de votre consommation annuelle)` : '') + '</span></p>' +
+      `<p>💧 La nuit (1 h–5 h) : <b>${fmt1.format(avgNight)} L</b> en moyenne · ${wet} nuit${wet > 1 ? 's' : ''} sur ${keys.length} avec consommation` +
+      (wet === keys.length && keys.length >= 7 ? ' <span class="pill warn">à surveiller : chaque nuit</span>' : '') + '</p>';
+    const series = [{name: 'Talon de la nuit (VA)', color: cssVar('--elec'), type: 'bar', data: mins},
+                    {name: 'Eau la nuit (L)', color: cssVar('--water'), type: 'line', data: waterNights}];
+    legend($('t_standby'), series);
+    this.cStandby.draw({x: keys, series, fmtX: (t) => new Date(t * 1000).toLocaleDateString('fr-FR', {day: '2-digit', month: '2-digit'}),
+      tipX: (t) => 'Nuit du ' + new Date((t - 86400) * 1000).toLocaleDateString('fr-FR', {weekday: 'long', day: 'numeric', month: 'long'}),
+      fmtY: (v) => fmt0.format(v), fmtTip: (v, s) => fmt0.format(v) + (s.type === 'bar' ? ' VA' : ' L')});
   },
 
   renderTotals() {
