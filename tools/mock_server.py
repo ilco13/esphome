@@ -377,7 +377,7 @@ def diag():
         p, r = S["pulses"], S["rejected"]
     up = int(time.time() - START) + 3 * 86400 + 5 * 3600
     return {"version": "0.1.0-mock", "idf": "v6.1.1", "build": "Dec 18 2026", "partition": "ota_0",
-            "uptime_s": up, "reset_reason": 1, "heap_internal_free": 402_112, "heap_internal_min": 371_840,
+            "uptime_s": up, "reset_reason": 1, "pins": {"tic_rx": 21, "led": 20, "pulse": 22, "tamper": 23}, "heap_internal_free": 402_112, "heap_internal_min": 371_840,
             "psram_free": 32_901_120, "ip": "127.0.0.1", "mac": "e8:f6:0a:e4:28:c2", "time_valid": True,
             "mqtt_connected": True, "sd": True, "sd_total_mb": 30436, "sd_free_mb": 30410, "sd_write_ok": True,
             "tic": {"frames_ok": up // 2, "frames_bad": 3, "frames_aborted": 1, "groups_ok": up * 6, "groups_bad": 4,

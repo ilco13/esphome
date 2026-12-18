@@ -5,6 +5,58 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt
 const dt = (ts, o) => new Date(ts * 1000).toLocaleString('fr-FR', o || {weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'});
 const m3 = (l) => fmt3.format(l / 1000);
 
+/* Waveshare ESP32-P4-ETH side headers, seen from the component side,
+ * USB-C at the top: [left column, right column], top to bottom. */
+const HEADER = [
+  ['GPIO54', 'GPIO19', 'GND', 'GPIO18', 'GPIO17', 'GPIO16', 'GPIO15', 'GND', 'GPIO14', 'GPIO6',
+   'GPIO5', 'GPIO4', 'GND', 'GPIO3', 'GPIO2', 'GPIO8', 'GPIO7', 'GND', 'GPIO24', 'GPIO25'],
+  ['VBUS', 'VSYS', 'GND', 'EN', '3V3', 'GPIO20', 'GPIO21', 'GND', 'GPIO22', 'GPIO23',
+   'RUN', 'GPIO26', 'GND', 'GPIO27', 'GPIO32', 'GPIO33', 'GPIO46', 'GND', 'GPIO47', 'GPIO48'],
+];
+const PIN_DEFAULTS = {tic_rx: 21, led: 20, pulse: 22, tamper: 23};
+
+/* Draws both headers and highlights the pins used by one function
+ * ('linky' or 'eau'); GND/3V3 are marked on the pin nearest to the signals. */
+function renderWiring(pins) {
+  pins = Object.assign({}, PIN_DEFAULTS, pins || {});
+  document.querySelectorAll('[data-pin]').forEach((b) => b.textContent = 'GPIO' + pins[b.dataset.pin]);
+  const uses = {
+    linky: [[pins.tic_rx, 'TIC (UEXT 4)'], [pins.led, 'LED (UEXT 10)']],
+    eau: [[pins.pulse, 'impulsion'], [pins.tamper, 'alarme']],
+  };
+  const nearest = (col, row, name) => {
+    let best = -1;
+    HEADER[col].forEach((n, r) => { if (n === name && (best < 0 || Math.abs(r - row) < Math.abs(best - row))) best = r; });
+    return best;
+  };
+  document.querySelectorAll('.hdr-map').forEach((el) => {
+    const mark = {};
+    let anchor = null;
+    for (const [g, role] of uses[el.dataset.use]) {
+      HEADER.forEach((col, c) => col.forEach((n, r) => {
+        if (n === 'GPIO' + g) { mark[c + ':' + r] = role; if (!anchor) anchor = [c, r]; }
+      }));
+    }
+    if (anchor) {
+      const [c, r] = anchor;
+      const gnd = nearest(c, r, 'GND');
+      if (gnd >= 0) mark[c + ':' + gnd] = 'masse';
+      const v = nearest(1, r, '3V3');
+      if (v >= 0) mark['1:' + v] = el.dataset.use === 'linky' ? 'alim. 3,3 V' : 'tirage 2,2 kΩ';
+    }
+    const pin = (c, r) => {
+      const n = HEADER[c][r];
+      const kind = n === 'GND' ? 'gnd' : /^(3V3|VBUS|VSYS)$/.test(n) ? 'pwr' : /^GPIO/.test(n) ? 'io' : 'sys';
+      return `<span class="pin ${kind}${mark[c + ':' + r] ? ' on' : ''}">${n}</span>`;
+    };
+    const role = (c, r, side) => `<span class="role ${side}">${esc(mark[c + ':' + r] || '')}</span>`;
+    let h = '<div class="usb">USB-C</div><div class="hdr-grid">';
+    for (let r = 0; r < 20; r++) h += role(0, r, 'l') + pin(0, r) + '<span></span>' + pin(1, r) + role(1, r, 'r');
+    h += '</div><div class="usb">Ethernet</div><p class="sub">Carte vue côté composants, port USB-C en haut.</p>';
+    el.innerHTML = h;
+  });
+}
+
 const Admin = {
   cfg: null,
   live: null,
@@ -119,6 +171,7 @@ const Admin = {
     this.exportRange('month');
     $('b_restore').onclick = () => this.restore();
     $('b_wizard').onclick = () => { $('admin').classList.add('hidden'); Wizard.start(); };
+    renderWiring();
     this.cCpu = new Chart($('c_cpu'));
     await this.loadConfig();
     this.refreshLive();
@@ -508,6 +561,7 @@ const Admin = {
     let d;
     try { d = await api('/api/admin/diag'); } catch (e) { return; }
     this.diagData = d;
+    if (d.pins) renderWiring(d.pins);
     const up = d.uptime_s;
     const upTxt = `${Math.floor(up / 86400)} j ${Math.floor((up % 86400) / 3600)} h ${Math.floor((up % 3600) / 60)} min`;
     $('fw_version').textContent = `Version installée : ${d.version} (${d.build}), partition ${d.partition}`;

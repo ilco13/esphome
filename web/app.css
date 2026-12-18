@@ -168,3 +168,23 @@ h2 + .cols { margin-bottom: 4px; }
 .wizard .steps span.done { background: var(--elec); }
 .wizard .nav { display: flex; justify-content: space-between; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
 form .row > input[type=checkbox] { justify-self: start; }
+
+/* wiring help (admin) */
+.wiring-body { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 20px; align-items: start; }
+.wiring-body p { margin: 8px 0; }
+@media (max-width: 760px) { .wiring-body { grid-template-columns: 1fr; } .hdr-map { justify-self: center; } }
+table.wire-tab { width: auto; margin: 6px 0 10px; }
+table.wire-tab th, table.wire-tab td { text-align: left; }
+.hdr-map { font-size: 11px; }
+.hdr-map .usb { text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 6px;
+                width: 90px; margin: 0 auto 4px; padding: 2px; }
+.hdr-map .usb:last-of-type { margin: 4px auto 0; }
+.hdr-grid { display: grid; grid-template-columns: 78px 56px 34px 56px 78px; row-gap: 2px; align-items: center;
+            background: var(--bg); border-radius: 8px; padding: 6px 0; }
+.hdr-map .pin { text-align: center; border-radius: 4px; padding: 1px 0; color: #fff; opacity: .35;
+                font-variant-numeric: tabular-nums; }
+.hdr-map .pin.io { background: #5a9b2c; } .hdr-map .pin.gnd { background: #222; }
+.hdr-map .pin.pwr { background: #c62828; } .hdr-map .pin.sys { background: #d79aa0; }
+.hdr-map .pin.on { opacity: 1; font-weight: 700; outline: 2px solid var(--warn); outline-offset: 1px; }
+.hdr-map .role { color: var(--warn); font-weight: 600; white-space: nowrap; }
+.hdr-map .role.l { text-align: right; padding-right: 6px; } .hdr-map .role.r { padding-left: 6px; }

@@ -457,6 +457,11 @@ static esp_err_t h_diag(httpd_req_t *req)
     cJSON_AddStringToObject(o, "partition", esp_ota_get_running_partition()->label);
     cJSON_AddNumberToObject(o, "uptime_s", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(o, "reset_reason", esp_reset_reason());
+    cJSON *pins = cJSON_AddObjectToObject(o, "pins");   /* for the wiring help */
+    cJSON_AddNumberToObject(pins, "tic_rx", CONFIG_APP_TIC_RX_GPIO);
+    cJSON_AddNumberToObject(pins, "led", CONFIG_APP_LED_GPIO);
+    cJSON_AddNumberToObject(pins, "pulse", CONFIG_APP_PULSE_GPIO);
+    cJSON_AddNumberToObject(pins, "tamper", CONFIG_APP_TAMPER_GPIO);
     cJSON_AddNumberToObject(o, "heap_internal_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(o, "heap_internal_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(o, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
