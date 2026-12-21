@@ -15,6 +15,8 @@ Waveshare board, wire 4 jumper wires to the 2×20 header:
 Connect the Linky **I1 / I2** terminals to the shield's TIC terminal block
 (no polarity). Adjust the shield trimmer if the blue TIC LED doesn't blink.
 
+To avoid loose wires, see [hardware/](../hardware/README.md): carrier board and DIN rail enclosure.
+
 ## Water meter
 
 | Signal                         | ESP32-P4 pin (default) | Kconfig            |
