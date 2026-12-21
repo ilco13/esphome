@@ -6,3 +6,4 @@ dependencies.lock
 test/host/build/
 .vscode/
 __pycache__/
+.DS_Store
