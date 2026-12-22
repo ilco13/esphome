@@ -303,7 +303,7 @@ def live():
     hc, hp = int(s["hc"]), int(s["hp"])
     off = is_offpeak(time.time())
     contrat = s["contrat"]
-    linky = {"ok": not s["tic_lost"], "adco": "031762120162", "isousc": 45 if not s["tri"] else 30,
+    linky = {"ok": not s["tic_lost"], "isousc": 45 if not s["tri"] else 30,
              "triphase": s["tri"], "adps": 0, "motdetat": "000000", "contrat": contrat}
     if contrat == "base":
         idx = {"BASE": hc + hp}

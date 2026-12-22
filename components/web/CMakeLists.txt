@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "web_server.c" "auth.c" "sha256.c" "sysinfo.c"
+    SRCS "web_server.c" "auth.c" "sha256.c" "sysinfo.c" "web_guard.c"
     INCLUDE_DIRS "include"
     REQUIRES esp_http_server
     PRIV_REQUIRES health app_core history metering net_eth mqtt_pub state_json espressif__cjson

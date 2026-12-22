@@ -24,7 +24,7 @@ typedef struct {
     bool present;
     char task[16];
     uint32_t pc;
-    char reason[96];
+    char reason[200];
     char elf_sha[17];       /* start of the SHA-256 of the crashed firmware's ELF */
     size_t size;            /* bytes of the full report */
 } crash_info_t;

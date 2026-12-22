@@ -6,6 +6,7 @@ int main(void)
     run_water_tests();
     run_sha_tests();
     run_temp_tests();
+    run_guard_tests();
     printf("\n%d checks, %d failures\n", g_checks, g_fail);
     return g_fail ? 1 : 0;
 }

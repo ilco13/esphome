@@ -622,8 +622,8 @@ const Admin = {
     const c = d.crash;
     $('crash').classList.toggle('hidden', !c);
     if (c) {
-      $('crash').innerHTML = `<h3 style="margin-top:16px">Dernier plantage</h3><p>Tâche <b>${esc(c.task)}</b>, adresse 0x${c.pc.toString(16)}` +
-        `${c.reason ? '<br>' + esc(c.reason) : ''}<br><span class="sub">firmware ${esc(c.elf)}</span></p>` +
+      $('crash').innerHTML = `<h3 style="margin-top:16px">Dernier plantage</h3><p>Tâche en cours : <b>${esc(c.task)}</b>, adresse 0x${c.pc.toString(16)}` +
+        `${c.reason ? '<br>' + esc(c.reason).replace(/\n/g, '<br>') : ''}<br><span class="sub">firmware ${esc(c.elf)}</span></p>` +
         '<p><a class="btn" href="/api/admin/crash" download>⤓ Télécharger le rapport</a> <button type="button" class="btn" id="b_crash">Effacer</button></p>' +
         '<p class="sub">Le rapport contient une copie de la mémoire, donc peut-être des mots de passe : ne le publiez pas.</p>';
       $('b_crash').onclick = async () => { await postJSON('/api/admin/crash/clear'); this.diag(); };

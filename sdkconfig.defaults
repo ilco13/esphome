@@ -36,6 +36,9 @@ CONFIG_FREERTOS_GENERATE_RUN_TIME_STATS=y
 
 # --- HTTP server -------------------------------------------------------------
 CONFIG_HTTPD_WS_SUPPORT=y
+CONFIG_HTTPD_WS_PRE_HANDSHAKE_CB_SUPPORT=y
+# JSON is parsed before login too: deep nesting would overflow the 8 KB stack (we use 4 levels)
+CONFIG_CJSON_NESTING_LIMIT=10
 CONFIG_HTTPD_MAX_REQ_HDR_LEN=2048
 CONFIG_HTTPD_MAX_URI_LEN=512
 

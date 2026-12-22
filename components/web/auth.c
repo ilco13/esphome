@@ -146,18 +146,26 @@ bool auth_check_token(const char *token)
 
 bool auth_must_change(void) { return s_must_change; }
 
-esp_err_t auth_set_password(const char *pw)
+esp_err_t auth_set_password(const char *pw, const char *keep_token)
 {
     if (strlen(pw) < 8) return ESP_ERR_INVALID_ARG;
     esp_err_t err = store(pw, false);
-    /* invalidate other sessions? keep current ones: simpler for the UI */
-    return err;
+    if (err != ESP_OK) return err;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    for (int i = 0; i < MAX_SESSIONS; i++) {
+        if (!keep_token || strcmp(s_sess[i].token, keep_token) != 0) memset(&s_sess[i], 0, sizeof s_sess[i]);
+    }
+    xSemaphoreGive(s_lock);
+    return ESP_OK;
+}
+
+bool auth_request_token(httpd_req_t *req, char *token, size_t size)
+{
+    return httpd_req_get_cookie_val(req, "sid", token, &size) == ESP_OK;
 }
 
 bool auth_request_ok(httpd_req_t *req)
 {
     char token[80];
-    size_t len = sizeof token;
-    if (httpd_req_get_cookie_val(req, "sid", token, &len) != ESP_OK) return false;
-    return auth_check_token(token);
+    return auth_request_token(req, token, sizeof token) && auth_check_token(token);
 }

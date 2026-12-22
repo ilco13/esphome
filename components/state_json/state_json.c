@@ -160,7 +160,9 @@ cJSON *state_json_all(void)
     cJSON *o = cJSON_CreateObject();
     time_t now = time(NULL);
     cJSON_AddNumberToObject(o, "ts", now > 1700000000 ? (double)now : 0);
-    cJSON_AddItemToObject(o, "linky", state_json_linky(&st, &td, &mo, &yr));
+    cJSON *l = state_json_linky(&st, &td, &mo, &yr);
+    cJSON_DeleteItemFromObject(l, "adco");      /* readable without login: no meter identifier (MQTT keeps it) */
+    cJSON_AddItemToObject(o, "linky", l);
     cJSON_AddItemToObject(o, "water", state_json_water(&st, &td, &mo, &yr));
     cJSON_AddItemToObject(o, "alarms", state_json_alarms(&st));
     return o;

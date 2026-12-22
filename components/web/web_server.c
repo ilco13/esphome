@@ -30,9 +30,62 @@
 #include "net_eth.h"
 #include "mqtt_pub.h"
 #include "health.h"
+#include "web_guard.h"
+#include <errno.h>
+#include "lwip/sockets.h"
 
 static const char *TAG = "web";
 static httpd_handle_t s_server;
+
+/* ------------------------------------------------------------ slow clients */
+
+/* The server handles one request at a time: one guard per direction is enough. */
+static io_guard_t s_rx, s_tx;
+
+static int sock_error(void)
+{
+    return errno == EAGAIN || errno == EINTR ? HTTPD_SOCK_ERR_TIMEOUT : HTTPD_SOCK_ERR_FAIL;
+}
+
+static int guarded_recv(httpd_handle_t hd, int fd, char *buf, size_t len, int flags)
+{
+    (void)hd;
+    int64_t t = esp_timer_get_time();
+    if (!io_guard_before(&s_rx, fd, t)) return HTTPD_SOCK_ERR_FAIL;
+    int n = recv(fd, buf, len, flags);
+    int res = n < 0 ? sock_error() : n;
+    io_guard_after(&s_rx, t, esp_timer_get_time(), n);
+    return res;
+}
+
+static int guarded_send(httpd_handle_t hd, int fd, const char *buf, size_t len, int flags)
+{
+    (void)hd;
+    int64_t t = esp_timer_get_time();
+    if (!io_guard_before(&s_tx, fd, t)) return HTTPD_SOCK_ERR_FAIL;
+    int n = send(fd, buf, len, flags);
+    int res = n < 0 ? sock_error() : n;
+    io_guard_after(&s_tx, t, esp_timer_get_time(), n);
+    return res;
+}
+
+static esp_err_t on_open(httpd_handle_t hd, int fd)
+{
+    if (s_rx.fd == fd) io_guard_reset(&s_rx, fd);
+    if (s_tx.fd == fd) io_guard_reset(&s_tx, fd);
+    httpd_sess_set_recv_override(hd, fd, guarded_recv);
+    httpd_sess_set_send_override(hd, fd, guarded_send);
+    return ESP_OK;
+}
+
+/* Logged-in transfers that may last: firmware upload, exports. */
+static void allow_long_transfer(httpd_req_t *req)
+{
+    int fd = httpd_req_to_sockfd(req);
+    if (s_rx.fd != fd) io_guard_reset(&s_rx, fd);
+    if (s_tx.fd != fd) io_guard_reset(&s_tx, fd);
+    s_rx.long_ok = s_tx.long_ok = true;
+}
 
 /* ------------------------------------------------------------ static files */
 
@@ -196,9 +249,10 @@ static esp_err_t h_history(httpd_req_t *req)
     httpd_resp_send_chunk(req, buf, HTTPD_RESP_USE_STRLEN);
     static const char *const cols[] = {"t", "wh", "hc", "l", "pa", "pm", "f", "tb", "tw", "tr", "te"};   /* te: tenths of a degree, null = none */
     char *line = malloc(2048);
-    for (size_t c = 0; c < sizeof cols / sizeof cols[0] && line; c++) {
+    esp_err_t err = line ? ESP_OK : ESP_ERR_NO_MEM;     /* client gone: stop at once */
+    for (size_t c = 0; c < sizeof cols / sizeof cols[0] && err == ESP_OK; c++) {
         size_t len = (size_t)snprintf(line, 2048, ",\"%s\":[", cols[c]);
-        for (int i = 0; i < n; i++) {
+        for (int i = 0; i < n && err == ESP_OK; i++) {
             const hist_rec_t *r = &recs[i];
             unsigned long v = 0;
             switch (c) {
@@ -218,15 +272,17 @@ static esp_err_t h_history(httpd_req_t *req)
             else if (temp_unpack(r->temp_min, &t10)) len += (size_t)snprintf(line + len, 2048 - len, i ? ",%d" : "%d", t10);
             else len += (size_t)snprintf(line + len, 2048 - len, i ? ",null" : "null");
             if (len > 1900) {
-                httpd_resp_send_chunk(req, line, (ssize_t)len);
+                err = httpd_resp_send_chunk(req, line, (ssize_t)len);
                 len = 0;
             }
         }
+        if (err != ESP_OK) break;
         line[len++] = ']';
-        httpd_resp_send_chunk(req, line, (ssize_t)len);
+        err = httpd_resp_send_chunk(req, line, (ssize_t)len);
     }
     free(line);
     free(recs);
+    if (err != ESP_OK) return ESP_FAIL;
     httpd_resp_send_chunk(req, "}", 1);
     return httpd_resp_send_chunk(req, NULL, 0);
 }
@@ -287,10 +343,11 @@ static esp_err_t h_password(httpd_req_t *req)
     cJSON *old = o ? cJSON_GetObjectItem(o, "old") : NULL;
     cJSON *nw = o ? cJSON_GetObjectItem(o, "new") : NULL;
     esp_err_t ret;
+    char token[80];
     if (!cJSON_IsString(old) || !cJSON_IsString(nw)) ret = send_error(req, "400 Bad Request", "old/new missing");
     else if (!auth_verify_password(old->valuestring)) ret = send_error(req, "403 Forbidden", "current password is wrong");
     else if (strlen(nw->valuestring) < 8 || strlen(nw->valuestring) > 64) ret = send_error(req, "400 Bad Request", "8 to 64 characters");
-    else if (auth_set_password(nw->valuestring) != ESP_OK) ret = send_error(req, "500 Internal Server Error", "save failed");
+    else if (auth_set_password(nw->valuestring, auth_request_token(req, token, sizeof token) ? token : NULL) != ESP_OK) ret = send_error(req, "500 Internal Server Error", "save failed");
     else ret = send_ok(req);
     cJSON_Delete(o);
     return ret;
@@ -412,6 +469,7 @@ static esp_err_t h_reboot(httpd_req_t *req)
 static esp_err_t h_ota(httpd_req_t *req)
 {
     if (!guard(req, false)) return ESP_OK;
+    allow_long_transfer(req);
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (!part) return send_error(req, "500 Internal Server Error", "no OTA partition");
     if (req->content_len < 1024 || req->content_len > part->size)
@@ -437,7 +495,12 @@ static esp_err_t h_ota(httpd_req_t *req)
     /* sequential writes: sectors are erased as they are written, so the
      * metering core is never blocked by one long erase */
     esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h);
-    if (err != ESP_OK) { free(buf); return send_error(req, "500 Internal Server Error", esp_err_to_name(err)); }
+    if (err != ESP_OK) {
+        free(buf);
+        if (err == ESP_ERR_OTA_ROLLBACK_INVALID_STATE)
+            return send_error(req, "409 Conflict", "la version actuelle est en cours de validation, réessayez dans une minute");
+        return send_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    }
     ESP_LOGI(TAG, "OTA: %u bytes -> %s", (unsigned)req->content_len, part->label);
 
     err = esp_ota_write(h, buf, have);
@@ -746,6 +809,7 @@ static esp_err_t h_mqtt_ca_post(httpd_req_t *req)
 static esp_err_t h_crash_get(httpd_req_t *req)
 {
     if (!guard(req, false)) return ESP_OK;
+    allow_long_transfer(req);
     const crash_info_t *c = health_crash();
     char *buf = c->present ? malloc(2048) : NULL;
     if (!buf) return send_error(req, "404 Not Found", "aucun rapport");
@@ -882,6 +946,7 @@ static esp_err_t h_restore(httpd_req_t *req)
 static esp_err_t h_export(httpd_req_t *req)
 {
     if (!guard(req, false)) return ESP_OK;
+    allow_long_transfer(req);
     char q[96] = "", res_s[8] = "hour";
     httpd_req_get_url_query_str(req, q, sizeof q);
     httpd_query_key_value(q, "res", res_s, sizeof res_s);
@@ -939,6 +1004,19 @@ static esp_err_t h_export(httpd_req_t *req)
 
 /* ------------------------------------------------------------ WebSocket */
 
+/* Browsers let any web page open a WebSocket to a local address: accept our own pages only. */
+static esp_err_t ws_check_origin(httpd_req_t *req)
+{
+    char origin[128], host[112];
+    if (httpd_req_get_hdr_value_len(req, "Origin") == 0) return ESP_OK;     /* not a browser */
+    if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof origin) == ESP_OK &&
+        httpd_req_get_hdr_value_str(req, "Host", host, sizeof host) == ESP_OK &&
+        web_same_origin(origin, host)) return ESP_OK;
+    ESP_LOGW(TAG, "WebSocket refused: page from another site");
+    send_error(req, "403 Forbidden", "origin");
+    return ESP_FAIL;
+}
+
 static esp_err_t h_ws(httpd_req_t *req)
 {
     if (req->method == HTTP_GET) return ESP_OK;     /* handshake */
@@ -962,7 +1040,8 @@ static void ws_send_all(void *arg)
         httpd_ws_frame_t f = {.type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)job->json, .len = job->len};
         for (size_t i = 0; i < n; i++) {
             if (httpd_ws_get_fd_info(s_server, fds[i]) == HTTPD_WS_CLIENT_WEBSOCKET) {
-                httpd_ws_send_frame_async(s_server, fds[i], &f);
+                /* phone asleep, network gone: drop it instead of waiting for it every second */
+                if (httpd_ws_send_frame_async(s_server, fds[i], &f) != ESP_OK) httpd_sess_trigger_close(s_server, fds[i]);
             }
         }
     }
@@ -1013,8 +1092,9 @@ esp_err_t web_server_start(void)
     cfg.max_uri_handlers = 56;
     cfg.max_open_sockets = 7;
     cfg.lru_purge_enable = true;
-    cfg.recv_wait_timeout = 10;
-    cfg.send_wait_timeout = 10;
+    cfg.recv_wait_timeout = 5;
+    cfg.send_wait_timeout = 5;
+    cfg.open_fn = on_open;
     esp_err_t err = httpd_start(&s_server, &cfg);
     if (err != ESP_OK) return err;
 
@@ -1052,7 +1132,7 @@ esp_err_t web_server_start(void)
         {.uri = "/api/admin/crash/clear", .method = HTTP_POST, .handler = h_crash_clear},
         {.uri = "/api/admin/backup", .method = HTTP_GET, .handler = h_backup},
         {.uri = "/api/admin/restore", .method = HTTP_POST, .handler = h_restore},
-        {.uri = "/ws", .method = HTTP_GET, .handler = h_ws, .is_websocket = true},
+        {.uri = "/ws", .method = HTTP_GET, .handler = h_ws, .is_websocket = true, .ws_pre_handshake_cb = ws_check_origin},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
         httpd_register_uri_handler(s_server, &routes[i]);
