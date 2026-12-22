@@ -29,6 +29,7 @@
 #include "water_store.h"
 #include "net_eth.h"
 #include "mqtt_pub.h"
+#include "health.h"
 
 static const char *TAG = "web";
 static httpd_handle_t s_server;
@@ -414,18 +415,33 @@ static esp_err_t h_ota(httpd_req_t *req)
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (!part) return send_error(req, "500 Internal Server Error", "no OTA partition");
     if (req->content_len < 1024 || req->content_len > part->size)
-        return send_error(req, "400 Bad Request", "invalid image size");
+        return send_error(req, "400 Bad Request", "taille de fichier invalide");
+
+    char *buf = malloc(4096);
+    if (!buf) return send_error(req, "500 Internal Server Error", "no memory");
+    size_t left = req->content_len, have = 0;
+    while (have < HEALTH_IMAGE_HEAD) {              /* the beginning tells what the image is for */
+        int r = httpd_req_recv(req, buf + have, 4096 - have);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (r <= 0) { free(buf); return ESP_FAIL; }
+        have += (size_t)r;
+        left -= (size_t)r;
+    }
+    char why[160];
+    if (!health_check_image((const uint8_t *)buf, why, sizeof why)) {
+        free(buf);
+        return send_error(req, "400 Bad Request", why);
+    }
 
     esp_ota_handle_t h;
     /* sequential writes: sectors are erased as they are written, so the
      * metering core is never blocked by one long erase */
     esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h);
-    if (err != ESP_OK) return send_error(req, "500 Internal Server Error", esp_err_to_name(err));
+    if (err != ESP_OK) { free(buf); return send_error(req, "500 Internal Server Error", esp_err_to_name(err)); }
     ESP_LOGI(TAG, "OTA: %u bytes -> %s", (unsigned)req->content_len, part->label);
 
-    char *buf = malloc(4096);
-    size_t left = req->content_len;
-    while (left > 0 && buf) {
+    err = esp_ota_write(h, buf, have);
+    while (left > 0 && err == ESP_OK) {
         int r = httpd_req_recv(req, buf, MIN(left, 4096));
         if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
         if (r <= 0) { err = ESP_FAIL; break; }
@@ -434,7 +450,7 @@ static esp_err_t h_ota(httpd_req_t *req)
         left -= (size_t)r;
     }
     free(buf);
-    if (!buf || err != ESP_OK || left) {
+    if (err != ESP_OK || left) {
         esp_ota_abort(h);
         return send_error(req, "500 Internal Server Error", "upload failed");
     }
@@ -442,7 +458,7 @@ static esp_err_t h_ota(httpd_req_t *req)
     if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
     if (err != ESP_OK) {
         return send_error(req, "400 Bad Request",
-                          err == ESP_ERR_OTA_VALIDATE_FAILED ? "invalid firmware image" : esp_err_to_name(err));
+                          err == ESP_ERR_OTA_VALIDATE_FAILED ? "fichier incomplet ou abîmé" : esp_err_to_name(err));
     }
     ESP_LOGI(TAG, "OTA done, rebooting");
     send_ok(req);
@@ -467,6 +483,16 @@ static esp_err_t h_diag(httpd_req_t *req)
 #else
     cJSON_AddNumberToObject(o, "plaque", 1);
 #endif
+    if (health_rolled_back()) cJSON_AddStringToObject(o, "rolled_back", health_rolled_back());
+    const crash_info_t *cr = health_crash();
+    if (cr->present) {
+        cJSON *c = cJSON_AddObjectToObject(o, "crash");
+        cJSON_AddStringToObject(c, "task", cr->task);
+        cJSON_AddStringToObject(c, "reason", cr->reason);
+        cJSON_AddStringToObject(c, "elf", cr->elf_sha);
+        cJSON_AddNumberToObject(c, "pc", cr->pc);
+        cJSON_AddNumberToObject(c, "size", cr->size);
+    }
     cJSON *pins = cJSON_AddObjectToObject(o, "pins");   /* for the wiring help */
     cJSON_AddNumberToObject(pins, "tic_rx", CONFIG_APP_TIC_RX_GPIO);
     cJSON_AddNumberToObject(pins, "led", CONFIG_APP_LED_GPIO);
@@ -683,7 +709,7 @@ static esp_err_t h_mqtt_test(httpd_req_t *req)
     cJSON *o = read_json(req);
     const char *uri = o ? cJSON_GetStringValue(cJSON_GetObjectItem(o, "uri")) : NULL;
     if (!uri || !uri[0]) { cJSON_Delete(o); return send_error(req, "400 Bad Request", "uri missing"); }
-    char msg[96];
+    char msg[160];
     bool ok = mqtt_pub_test(uri, cJSON_GetStringValue(cJSON_GetObjectItem(o, "user")),
                             cJSON_GetStringValue(cJSON_GetObjectItem(o, "pass")), msg, sizeof msg);
     cJSON_Delete(o);
@@ -691,6 +717,54 @@ static esp_err_t h_mqtt_test(httpd_req_t *req)
     cJSON_AddBoolToObject(r, "ok", ok);
     cJSON_AddStringToObject(r, "message", msg);
     return send_json(req, r);
+}
+
+static esp_err_t h_mqtt_ca_get(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    char *pem = mqtt_pub_ca_get();
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "pem", pem ? pem : "");
+    free(pem);
+    return send_json(req, o);
+}
+
+static esp_err_t h_mqtt_ca_post(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    cJSON *o = read_json_max(req, 8192);
+    const char *pem = o ? cJSON_GetStringValue(cJSON_GetObjectItem(o, "pem")) : NULL;
+    esp_err_t err = pem ? mqtt_pub_ca_set(pem) : ESP_ERR_INVALID_ARG;
+    cJSON_Delete(o);
+    if (err == ESP_OK) return send_ok(req);
+    return send_error(req, "400 Bad Request", err == ESP_ERR_INVALID_SIZE ? "certificat trop long (3900 caractères au plus)"
+                      : err == ESP_ERR_INVALID_ARG ? "certificat illisible (format PEM attendu)" : "enregistrement impossible");
+}
+
+/* Full crash report (ELF core), to decode with: idf.py coredump-info -c <file> and the matching ELF.
+ * It contains the memory of the tasks: admin only. */
+static esp_err_t h_crash_get(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    const crash_info_t *c = health_crash();
+    char *buf = c->present ? malloc(2048) : NULL;
+    if (!buf) return send_error(req, "404 Not Found", "aucun rapport");
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"esphome_plantage.bin\"");
+    esp_err_t err = ESP_OK;
+    for (size_t off = 0; off < c->size && err == ESP_OK; off += 2048) {
+        size_t n = MIN(c->size - off, 2048);
+        err = health_crash_read(off, buf, n);
+        if (err == ESP_OK) err = httpd_resp_send_chunk(req, buf, (ssize_t)n);
+    }
+    free(buf);
+    return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : ESP_FAIL;
+}
+
+static esp_err_t h_crash_clear(httpd_req_t *req)
+{
+    if (!guard(req, false)) return ESP_OK;
+    return health_crash_clear() == ESP_OK ? send_ok(req) : send_error(req, "500 Internal Server Error", "effacement impossible");
 }
 
 static const char *const KIND_NAME[] = {"", "elec", "water"};
@@ -972,6 +1046,10 @@ esp_err_t web_server_start(void)
         {.uri = "/api/admin/anomalies/undo", .method = HTTP_POST, .handler = h_anomaly_undo},
         {.uri = "/api/admin/anomalies/linky_clear", .method = HTTP_POST, .handler = h_linky_events_clear},
         {.uri = "/api/admin/mqtt/test", .method = HTTP_POST, .handler = h_mqtt_test},
+        {.uri = "/api/admin/mqtt/ca", .method = HTTP_GET, .handler = h_mqtt_ca_get},
+        {.uri = "/api/admin/mqtt/ca", .method = HTTP_POST, .handler = h_mqtt_ca_post},
+        {.uri = "/api/admin/crash", .method = HTTP_GET, .handler = h_crash_get},
+        {.uri = "/api/admin/crash/clear", .method = HTTP_POST, .handler = h_crash_clear},
         {.uri = "/api/admin/backup", .method = HTTP_GET, .handler = h_backup},
         {.uri = "/api/admin/restore", .method = HTTP_POST, .handler = h_restore},
         {.uri = "/ws", .method = HTTP_GET, .handler = h_ws, .is_websocket = true},

@@ -35,6 +35,7 @@ components/
   state_json/   JSON views shared by the web UI and MQTT
   web/          HTTP server, auth (PBKDF2-SHA256), API, WebSocket, OTA
   mqtt_pub/     MQTT publisher
+  health/       confirms or rolls back updates, image identity (board, perfboard), crash report
   status_led/   SK6805 LED on the shield
 web/            UI sources (gzipped and embedded at build time)
 test/host/      host unit tests
@@ -63,15 +64,29 @@ wiring described in [docs/wiring.md](docs/wiring.md)). Each variant is built in 
 Everything else is common code; board differences are limited to `eth_install()` (net_eth), `do_mount()` (history_sd),
 the ring sizes (history) and `main/Kconfig.projbuild`. The S3 version has only been compiled so far, not run on a board.
 
+GitHub Actions (`.github/workflows/build.yml`) runs the host tests and builds the four variants on every push; the
+update files (`.bin`) and the matching `.elf` can be downloaded from the run page.
+
 > **Chip revision:** `sdkconfig.defaults` (`.esp32p4`) selects ESP32-P4 rev < 3, which is what
 > most Waveshare boards ship with. If the boot log reports chip revision v3.x,
 > remove `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y` from `sdkconfig.defaults.esp32p4`, delete
 > the `build_p4_*` directory and build again.
 
 Later updates go through the admin page: **Mise à jour du firmware**, then upload
-`build_<variant>/linky_eau.bin`. An image for the other chip is refused, but one for the other perfboard is not: check
-the variant (Réglages shows "Carte … plaque v…"). If the new image crashes in its first 30 s, the bootloader
-rolls back to the previous one.
+`build_<variant>/linky_eau.bin`. An image built for the other board or the other
+perfboard is refused (as are images older than 0.2.0: install those over USB). 
+
+A new image is confirmed after 30 s of working network and web server. If that does not happen within 5 min, or if it
+crashes or loses power before, the previous one comes back and Réglages › Maintenance says so.
+
+**Crash report.** A task blocked for 30 s or a crash reboots the module; the report is shown in Réglages › Maintenance ›
+Diagnostic. To decode the downloaded file, use the `.elf` of the same version (it may hold passwords, do not publish it):
+
+```sh
+python -m esp_coredump --chip esp32p4 info_corefile -t raw -c esphome_plantage.bin linky_eau.elf
+```
+
+Reports need the `coredump` partition, added in 0.2.0: a module first flashed with an older version gets it only over USB.
 
 Host unit tests (TIC parser, water logic, SHA-256/PBKDF2):
 

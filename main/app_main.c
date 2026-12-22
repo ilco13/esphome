@@ -7,7 +7,7 @@
 #include <stdio.h>
 #include "nvs_flash.h"
 #include "esp_log.h"
-#include "esp_ota_ops.h"
+#include "esp_app_desc.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "driver/gpio.h"
@@ -23,6 +23,7 @@
 #include "web_server.h"
 #include "mqtt_pub.h"
 #include "status_led.h"
+#include "health.h"
 
 static const char *TAG = "main";
 
@@ -118,14 +119,6 @@ void app_main(void)
     status_led_start();
     if (temp_sensor_start() != ESP_OK) ESP_LOGE(TAG, "temperature sensor task not started");
 
-    /* OTA: if this image is new, confirm it after 30 s of healthy running;
-     * a crash before that makes the bootloader roll back. */
-    esp_ota_img_states_t st;
-    if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK &&
-        st == ESP_OTA_IMG_PENDING_VERIFY) {
-        ESP_LOGI(TAG, "new firmware: validating in 30 s");
-        vTaskDelay(pdMS_TO_TICKS(30000));
-        esp_ota_mark_app_valid_cancel_rollback();
-        ESP_LOGI(TAG, "firmware marked valid");
-    }
+    /* confirms a new firmware or rolls it back, loads the last crash report */
+    health_start();
 }

@@ -22,6 +22,9 @@ const BOARDS = {
     top: 'Ethernet, USB-C dessous', bottom: 'carte microSD dessous', note: 'Carte vue côté prise Ethernet, celle-ci en haut.',
   },
 };
+/* esp_reset_reason() */
+const RESET = {1: 'mise sous tension', 3: 'redémarrage demandé', 4: 'après un plantage', 5: 'après un blocage', 6: 'après un blocage',
+  7: 'après un blocage', 9: 'après une baisse de tension', 11: 'depuis l\'USB'};
 /* form fields shown in units, stored in tenths */
 const X10 = {pulse_max_rate: 'pulse_max_rate_x10', frost_warn: 'frost_warn_x10', frost_alarm: 'frost_alarm_x10'};
 
@@ -178,6 +181,8 @@ const Admin = {
     $('b_sd_remount').onclick = () => this.sdRemount();
     $('b_rescan').onclick = () => this.loadAnomalies(true);
     $('b_mqtt_test').onclick = () => this.mqttTest();
+    $('b_mqtt_ca').onclick = () => this.mqttCa();
+    api('/api/admin/mqtt/ca').then((r) => { $('mqtt_ca').value = r.pem; }).catch(() => {});
     $('b_export').onclick = () => this.exportCsv();
     $('exp_quick').querySelectorAll('[data-q]').forEach((a) => a.onclick = (e) => { e.preventDefault(); this.exportRange(a.dataset.q); });
     this.exportRange('month');
@@ -287,6 +292,13 @@ const Admin = {
   },
 
   /* ---------------------------------------------------------- MQTT test, export, backup */
+  async mqttCa() {
+    try {
+      await postJSON('/api/admin/mqtt/ca', {pem: $('mqtt_ca').value.trim() ? $('mqtt_ca').value.trim() + '\n' : ''});
+      this.msg('m_mqtt_ca', $('mqtt_ca').value.trim() ? 'Autorité enregistrée' : 'Autorité enlevée', true);
+    } catch (e) { this.msg('m_mqtt_ca', e.message, false); }
+  },
+
   async mqttTest() {
     const f = $('b_mqtt_test').form;
     const v = (n) => f.elements[n].value;
@@ -601,11 +613,21 @@ const Admin = {
     const kv = [
       ['Carte', `${d.board || 'ESP32-P4-ETH'}, plaque v${d.plaque || 1}`],
       ['Version', `${d.version} (IDF ${d.idf}, ${d.build}) – partition ${d.partition}`],
-      ['Réseau', `${d.ip} · ${d.mac}`], ['En service depuis', upTxt],
+      ['Réseau', `${d.ip} · ${d.mac}`], ['En service depuis', `${upTxt} (${RESET[d.reset_reason] || 'redémarrage inconnu'})`],
       ['Heure synchronisée', d.time_valid ? 'oui' : 'non'], ['MQTT', d.mqtt_connected ? 'connecté' : 'déconnecté'],
       ['RAM interne libre (minimum atteint)', `${fmtBytes(d.heap_internal_free)} (${fmtBytes(d.heap_internal_min)})`],
       ['Impulsions eau', `${d.water.pulses_boot} acceptées, ${d.water.rejected} rejetées`],
     ];
+    if (d.rolled_back) kv.push(['Mise à jour annulée', `la version ${esc(d.rolled_back)} n'a pas fonctionné, la précédente a été remise`]);
+    const c = d.crash;
+    $('crash').classList.toggle('hidden', !c);
+    if (c) {
+      $('crash').innerHTML = `<h3 style="margin-top:16px">Dernier plantage</h3><p>Tâche <b>${esc(c.task)}</b>, adresse 0x${c.pc.toString(16)}` +
+        `${c.reason ? '<br>' + esc(c.reason) : ''}<br><span class="sub">firmware ${esc(c.elf)}</span></p>` +
+        '<p><a class="btn" href="/api/admin/crash" download>⤓ Télécharger le rapport</a> <button type="button" class="btn" id="b_crash">Effacer</button></p>' +
+        '<p class="sub">Le rapport contient une copie de la mémoire, donc peut-être des mots de passe : ne le publiez pas.</p>';
+      $('b_crash').onclick = async () => { await postJSON('/api/admin/crash/clear'); this.diag(); };
+    }
     $('diag').innerHTML = '<table>' + kv.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join('') + '</table>';
   },
 };

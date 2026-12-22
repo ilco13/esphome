@@ -306,7 +306,7 @@
       <form class="cfg card">
         <h3>MQTT <span class="pill off" id="mqtt_state"></span></h3>
         <div class="row"><label>Activé</label><input type="checkbox" name="mqtt_enabled"></div>
-        <div class="row"><label>Broker <span class="tip" tabindex="0" data-tip="mqtt://adresse:1883, ou mqtts:// pour une connexion chiffrée.">i</span></label>
+        <div class="row"><label>Broker <span class="tip" tabindex="0" data-tip="mqtt://adresse:1883, ou mqtts://adresse:8883 pour une connexion chiffrée. Le certificat du broker est alors vérifié : s'il n'est pas signé par une autorité publique, enregistrez la vôtre dans Avancé.">i</span></label>
           <input name="mqtt_uri" placeholder="mqtt://192.168.1.10:1883" maxlength="127"></div>
         <div class="row"><label>Utilisateur</label><input name="mqtt_user" maxlength="63" autocomplete="off"></div>
         <div class="row"><label>Mot de passe</label><input name="mqtt_pass" type="password" maxlength="63" autocomplete="new-password" id="mqtt_pass"></div>
@@ -319,6 +319,9 @@
           <div class="row"><label>Préfixe de découverte</label><input name="ha_prefix" maxlength="31"></div>
           <div class="row"><label>Client ID</label><input name="mqtt_client_id" maxlength="31"></div>
           <div class="row"><label>Intervalle de publication</label><div class="unit-in"><input type="number" name="mqtt_interval_s" min="1" max="3600"><span>s</span></div></div>
+          <div class="row"><label>Autorité (mqtts) <span class="tip" tabindex="0" data-tip="Certificat de l'autorité qui a signé celui du broker, au format PEM (souvent ca.crt). Inutile avec mqtt:// ou un certificat public. Pour l'enlever, videz le champ et enregistrez.">i</span></label>
+            <textarea id="mqtt_ca" rows="4" maxlength="3900" spellcheck="false" placeholder="-----BEGIN CERTIFICATE-----" style="font-family:monospace;font-size:12px;width:100%"></textarea></div>
+          <p><button type="button" class="btn" id="b_mqtt_ca">Enregistrer l'autorité</button><span class="msg" id="m_mqtt_ca"></span></p>
         </details>
         <div class="save"><button class="btn primary" disabled>Enregistrer</button><span class="msg"></span></div>
       </form>
@@ -329,7 +332,7 @@
   <section class="tab" data-tab="maint">
     <div class="cols">
       <div class="card">
-        <h3>Mise à jour du firmware <span class="tip" tabindex="0" data-tip="Fichier build/linky_eau.bin. Si la nouvelle version ne démarre pas correctement, l'ancienne est restaurée automatiquement.">i</span></h3>
+        <h3>Mise à jour du firmware <span class="tip" tabindex="0" data-tip="Fichier linky_eau.bin de votre carte et de votre plaque : un autre est refusé. La nouvelle version est gardée après 30 s de réseau et de serveur web en état de marche. Sinon, l'ancienne revient toute seule au bout de 5 min.">i</span></h3>
         <p class="sub" id="fw_version"></p>
         <input type="file" id="ota_file" accept=".bin">
         <p><button class="btn primary" id="b_ota">Installer</button>
@@ -356,6 +359,7 @@
     <div class="card">
       <h3>Diagnostic <button class="btn small" id="b_diag" style="float:right">Actualiser</button></h3>
       <div id="diag">–</div>
+      <div id="crash" class="hidden"></div>
     </div>
   </section>
 </div>

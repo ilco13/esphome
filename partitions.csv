@@ -6,3 +6,4 @@ ota_0,      app,  ota_0,    0x20000,  6M
 ota_1,      app,  ota_1,    ,         6M
 nvs_water,  data, nvs,      ,         0x10000
 history,    data, 0x40,     ,         16M
+coredump,   data, coredump, ,         128K

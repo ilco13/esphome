@@ -9,6 +9,10 @@
 #include "history.h"
 #include "net_eth.h"
 #include "esp_log.h"
+#include "esp_crt_bundle.h"
+#include "mbedtls/x509_crt.h"
+#include "nvs.h"
+#include <stdlib.h>
 #include "esp_timer.h"
 #include "esp_app_desc.h"
 #include "freertos/FreeRTOS.h"
@@ -202,6 +206,54 @@ static void ha_discovery(const meter_state_t *st)
     ESP_LOGI(TAG, "Home Assistant discovery %s", on ? "published" : "removed");
 }
 
+/* ------------------------------------------------------------ mqtts:// */
+
+static char *s_ca;              /* used by the running client: esp-mqtt keeps the pointer */
+
+char *mqtt_pub_ca_get(void)
+{
+    nvs_handle_t h;
+    if (nvs_open("cfg", NVS_READONLY, &h) != ESP_OK) return NULL;
+    size_t n = 0;
+    char *pem = NULL;
+    if (nvs_get_str(h, "mqtt_ca", NULL, &n) == ESP_OK && n > 1 && (pem = malloc(n)) != NULL &&
+        nvs_get_str(h, "mqtt_ca", pem, &n) != ESP_OK) {
+        free(pem);
+        pem = NULL;
+    }
+    nvs_close(h);
+    return pem;
+}
+
+esp_err_t mqtt_pub_ca_set(const char *pem)
+{
+    if (strlen(pem) > MQTT_CA_MAX) return ESP_ERR_INVALID_SIZE;
+    if (pem[0]) {
+        mbedtls_x509_crt crt;
+        mbedtls_x509_crt_init(&crt);
+        int rc = mbedtls_x509_crt_parse(&crt, (const unsigned char *)pem, strlen(pem) + 1);
+        mbedtls_x509_crt_free(&crt);
+        if (rc != 0) return ESP_ERR_INVALID_ARG;
+    }
+    nvs_handle_t h;
+    esp_err_t err = nvs_open("cfg", NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = pem[0] ? nvs_set_str(h, "mqtt_ca", pem) : nvs_erase_key(h, "mqtt_ca");
+    if (err == ESP_ERR_NVS_NOT_FOUND) err = ESP_OK;
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    if (err == ESP_OK) s_restart = true;
+    return err;
+}
+
+/* The server is always verified: with the stored authority, else with the public ones. */
+static void set_tls(esp_mqtt_client_config_t *mc, const char *uri, const char *ca)
+{
+    if (strncmp(uri, "mqtts://", 8) != 0 && strncmp(uri, "wss://", 6) != 0) return;
+    if (ca) mc->broker.verification.certificate = ca;
+    else mc->broker.verification.crt_bundle_attach = esp_crt_bundle_attach;
+}
+
 /* ------------------------------------------------------------ broker test */
 
 #define T_OK   BIT0
@@ -211,6 +263,8 @@ typedef struct {
     EventGroupHandle_t eg;
     int rc;               /* CONNACK return code, or -1 for a transport error */
     int sock_errno;
+    int cert_flags;       /* why the certificate was refused (MBEDTLS_X509_BADCERT_...) */
+    bool tls_failed;
 } test_ctx_t;
 
 static void on_test_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -221,7 +275,11 @@ static void on_test_event(void *arg, esp_event_base_t base, int32_t id, void *da
     else if (id == MQTT_EVENT_ERROR && ev->error_handle) {
         if (ev->error_handle->error_type == MQTT_ERROR_TYPE_CONNECTION_REFUSED)
             c->rc = ev->error_handle->connect_return_code;
-        else c->sock_errno = ev->error_handle->esp_transport_sock_errno;
+        else {
+            c->sock_errno = ev->error_handle->esp_transport_sock_errno;
+            c->cert_flags = ev->error_handle->esp_tls_cert_verify_flags;
+            c->tls_failed = ev->error_handle->esp_tls_stack_err != 0;
+        }
         xEventGroupSetBits(c->eg, T_FAIL);
     } else if (id == MQTT_EVENT_DISCONNECTED) xEventGroupSetBits(c->eg, T_FAIL);
 }
@@ -244,8 +302,11 @@ bool mqtt_pub_test(const char *uri, const char *user, const char *pass, char *ms
         .network.timeout_ms = 5000,
         .task.priority = 5,
     };
+    char *ca = mqtt_pub_ca_get();
+    set_tls(&mc, uri, ca);
     esp_mqtt_client_handle_t cl = esp_mqtt_client_init(&mc);
     if (!cl) {
+        free(ca);
         vEventGroupDelete(c.eg);
         snprintf(msg, msz, "adresse invalide (attendu mqtt://hôte:port ou mqtts://…)");
         return false;
@@ -255,11 +316,18 @@ bool mqtt_pub_test(const char *uri, const char *user, const char *pass, char *ms
     EventBits_t b = xEventGroupWaitBits(c.eg, T_OK | T_FAIL, pdFALSE, pdFALSE, pdMS_TO_TICKS(7000));
     esp_mqtt_client_stop(cl);
     esp_mqtt_client_destroy(cl);
+    bool own_ca = ca != NULL;
+    free(ca);
     vEventGroupDelete(c.eg);
     if (b & T_OK) { snprintf(msg, msz, "connexion réussie"); return true; }
     static const char *const RC[] = {"", "version du protocole refusée", "identifiant client refusé",
                                      "broker indisponible", "utilisateur ou mot de passe incorrect", "accès non autorisé"};
     if (c.rc > 0 && c.rc <= 5) snprintf(msg, msz, "refusé par le broker : %s", RC[c.rc]);
+    else if (c.cert_flags & MBEDTLS_X509_BADCERT_CN_MISMATCH)
+        snprintf(msg, msz, "certificat refusé : il n'est pas établi pour cette adresse");
+    else if (c.cert_flags || c.tls_failed)
+        snprintf(msg, msz, own_ca ? "connexion chiffrée refusée : certificat d'une autre autorité, ou établi pour une autre adresse"
+                                  : "connexion chiffrée refusée : certificat privé ? enregistrez son autorité (Avancé)");
     else if (c.sock_errno) snprintf(msg, msz, "broker injoignable (erreur réseau %d)", c.sock_errno);
     else if (b & T_FAIL) snprintf(msg, msz, "connexion fermée par le broker");
     else snprintf(msg, msz, "pas de réponse en 7 s (adresse ou port ?)");
@@ -298,6 +366,9 @@ static void client_start(void)
         .buffer.size = 2048,
         .outbox.limit = 32 * 1024,
     };
+    free(s_ca);
+    s_ca = mqtt_pub_ca_get();
+    set_tls(&mc, s_cfg.mqtt_uri, s_ca);
     s_client = esp_mqtt_client_init(&mc);
     if (!s_client) {
         ESP_LOGE(TAG, "invalid MQTT configuration");

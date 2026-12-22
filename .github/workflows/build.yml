@@ -1,0 +1,47 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unit tests
+        run: make -C test/host
+      - name: Perfboard plans are valid and up to date
+        run: |
+          python3 hardware/gen_double_face.py
+          python3 hardware/gen_plaque_v2.py
+          git diff --exit-code -- hardware/*.svg
+
+  firmware:
+    runs-on: ubuntu-latest
+    container: espressif/idf:v6.1.1
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [p4-v1, p4-v2, s3-v1, s3-v2]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ${{ matrix.variant }}
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          . "$IDF_PATH/export.sh"
+          tools/build.sh ${{ matrix.variant }}
+          mkdir out && cp build_*/linky_eau.bin build_*/linky_eau.elf out/
+      # .bin: update file for the admin page; .elf: needed to decode a crash report
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.variant }}
+          path: out/
+          retention-days: 90

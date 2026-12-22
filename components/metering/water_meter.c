@@ -22,6 +22,7 @@
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
@@ -164,8 +165,10 @@ static void water_task(void *arg)
     hw_init();
     uint32_t seen = 0;
     int64_t last_pulse_us = 0;
+    esp_task_wdt_add(NULL);
 
     for (;;) {
+        esp_task_wdt_reset();
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000));
 
         portENTER_CRITICAL(&s_mux);

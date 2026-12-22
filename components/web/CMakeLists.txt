@@ -2,7 +2,7 @@ idf_component_register(
     SRCS "web_server.c" "auth.c" "sha256.c" "sysinfo.c"
     INCLUDE_DIRS "include"
     REQUIRES esp_http_server
-    PRIV_REQUIRES app_core history metering net_eth mqtt_pub state_json espressif__cjson
+    PRIV_REQUIRES health app_core history metering net_eth mqtt_pub state_json espressif__cjson
                   nvs_flash app_update esp_app_format esp_timer esp_system heap
                   bootloader_support esp_partition)
 

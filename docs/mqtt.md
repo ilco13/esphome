@@ -2,6 +2,10 @@
 
 Settings: admin page → **MQTT**. Base topic `<base>` defaults to `esphome`.
 
+`mqtts://host:8883` encrypts the connection and always verifies the broker's certificate: against the public authorities, or
+against your own one (PEM, `ca.crt`) saved under **MQTT › Avancé**. The certificate must be issued for the address used in the
+broker field (name or IP). The saved authority is not part of the settings backup.
+
 | Topic                | Retained | Content                                    |
 |----------------------|----------|--------------------------------------------|
 | `<base>/status`      | yes      | `online` / `offline` (Last Will)           |

@@ -403,7 +403,8 @@ def diag():
         p, r = S["pulses"], S["rejected"]
     up = int(time.time() - START) + 3 * 86400 + 5 * 3600
     return {"version": "0.1.0-mock", "idf": "v6.1.1", "build": "Dec 18 2026", "partition": "ota_0",
-            "uptime_s": up, "reset_reason": 1, **BOARDS[S.get("board", "p4-v1")], "heap_internal_free": 402_112, "heap_internal_min": 371_840,
+            "uptime_s": up, "reset_reason": 1, **BOARDS[S.get("board", "p4-v1")],
+            **({"rolled_back": "0.2.1-abcdef0", "crash": {"task": "httpd", "reason": "Task watchdog got triggered", "elf": "0123456789abcdef", "pc": 0x4001beef, "size": 24000}} if S.get("crash") else {}), "heap_internal_free": 402_112, "heap_internal_min": 371_840,
             "psram_free": 32_901_120, "ip": "127.0.0.1", "mac": "e8:f6:0a:e4:28:c2", "time_valid": True,
             "mqtt_connected": True, "sd": True, "sd_total_mb": 30436, "sd_free_mb": 30410, "sd_write_ok": True,
             "tic": {"frames_ok": up // 2, "frames_bad": 3, "frames_aborted": 1, "groups_ok": up * 6, "groups_bad": 4,
@@ -491,6 +492,8 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 if "leak" in q:
                     S["leak"] = ["continuous", "night"] if q["leak"] == "1" else []
+                if "crash" in q:
+                    S["crash"] = q["crash"] == "1"
                 if q.get("board") in BOARDS:
                     S["board"] = q["board"]
                 if "tamper" in q:
@@ -538,6 +541,8 @@ class Handler(BaseHTTPRequestHandler):
                  "eau": {"index_l": S["water"], "corrections_index": WATER_LOG}}
             return self.send(200, json.dumps(b, indent=2, ensure_ascii=False).encode(), "application/json",
                              {"Content-Disposition": f'attachment; filename="esphome_sauvegarde_{time.strftime("%Y-%m-%d")}.json"'})
+        if p == "/api/admin/mqtt/ca":
+            return self.guard() and self.send(200, {"pem": S.get("ca", "")})
         if p == "/api/admin/diag":
             if self.guard():
                 self.send(200, diag())
@@ -629,6 +634,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, {"ok": True})
         if p == "/api/admin/anomalies/linky_clear":
             LINKY_EVENTS.clear()
+            return self.send(200, {"ok": True})
+        if p == "/api/admin/mqtt/ca":
+            pem = (self.body_json() or {}).get("pem", "")
+            if pem and "BEGIN CERTIFICATE" not in pem:
+                return self.send(400, {"error": "certificat illisible (format PEM attendu)"})
+            S["ca"] = pem
+            return self.send(200, {"ok": True})
+        if p == "/api/admin/crash/clear":
+            S["crash"] = False
             return self.send(200, {"ok": True})
         if p == "/api/admin/mqtt/test":
             b = self.body_json() or {}

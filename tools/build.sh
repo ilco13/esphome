@@ -16,4 +16,9 @@ cd "$(dirname "$0")/.."
 d=build_$(echo "$v" | tr - _)
 defaults=sdkconfig.defaults
 case "$v" in *-v2) defaults="$defaults;sdkconfig.plaque_v2" ;; esac
-exec idf.py -B "$d" -D IDF_TARGET=$target -D SDKCONFIG="$d/sdkconfig" -D "SDKCONFIG_DEFAULTS=$defaults" "$@"
+# settings files changed since the last build: start again from them (menuconfig changes go to sdkconfig.old)
+for f in sdkconfig.defaults sdkconfig.defaults.$target sdkconfig.plaque_v2; do
+    if [ -f "$d/sdkconfig" ] && [ "$f" -nt "$d/sdkconfig" ]; then mv "$d/sdkconfig" "$d/sdkconfig.old"; fi
+done
+git=$(git describe --always --exclude='*' --abbrev=7 --dirty=+ 2>/dev/null || true)
+exec idf.py -B "$d" -D IDF_TARGET=$target -D SDKCONFIG="$d/sdkconfig" -D "SDKCONFIG_DEFAULTS=$defaults" -D "APP_GIT=$git" "$@"

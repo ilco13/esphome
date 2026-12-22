@@ -12,6 +12,7 @@
 #include "driver/uart.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_task_wdt.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -134,8 +135,10 @@ static void tic_task(void *arg)
     uart_event_t ev;
     tic_hw_init();
     int64_t boot_us = esp_timer_get_time();
+    esp_task_wdt_add(NULL);
 
     for (;;) {
+        esp_task_wdt_reset();
         if (xQueueReceive(s_uart_queue, &ev, pdMS_TO_TICKS(1000))) {
             switch (ev.type) {
             case UART_DATA: {
