@@ -2,6 +2,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
+#include "sdkconfig.h"
 #include "esp_partition.h"
 #include "esp_log.h"
 #include "esp_heap_caps.h"
@@ -13,6 +14,7 @@
 #include "app_config.h"
 #include "history_sd.h"
 #include "history_fix.h"
+#include "temp_logic.h"
 
 static const char *TAG = "history";
 
@@ -34,10 +36,20 @@ typedef struct {
 } ring_t;
 
 static const esp_partition_t *s_part;
+/* ring sizes in KB; they must add up to the 'history' partition and never change on a device in use */
+#if CONFIG_ESPTOOLPY_FLASHSIZE_16MB     /* partitions_16mb.csv, 9 MB */
+#define MIN_KB  5120u
+#define HOUR_KB 3584u
+#define DAY_KB  512u
+#else                                   /* partitions.csv, 16 MB */
+#define MIN_KB  8192u
+#define HOUR_KB 7168u
+#define DAY_KB  1024u
+#endif
 static ring_t s_ring[HIST_RING_COUNT] = {
-    [HIST_MIN]  = {.name = "min",  .off = 0,                .size = 8u * 1024 * 1024},
-    [HIST_HOUR] = {.name = "hour", .off = 8u * 1024 * 1024,  .size = 7u * 1024 * 1024},
-    [HIST_DAY]  = {.name = "day",  .off = 15u * 1024 * 1024, .size = 1u * 1024 * 1024},
+    [HIST_MIN]  = {.name = "min",  .off = 0,                          .size = MIN_KB * 1024},
+    [HIST_HOUR] = {.name = "hour", .off = MIN_KB * 1024,              .size = HOUR_KB * 1024},
+    [HIST_DAY]  = {.name = "day",  .off = (MIN_KB + HOUR_KB) * 1024,  .size = DAY_KB * 1024},
 };
 static SemaphoreHandle_t s_lock;
 
@@ -262,6 +274,8 @@ typedef struct {
     uint32_t papp_n;
     uint16_t papp_max, iinst_max;
     bool linky_gap;             /* TIC missing at some point */
+    bool temp_ok;
+    float temp_min;
 } bucket_t;
 
 static bucket_t s_b[HIST_RING_COUNT];
@@ -353,10 +367,15 @@ static void bucket_values(const bucket_t *b, const meter_state_t *st, hist_rec_t
     r->papp_avg = b->papp_n ? (uint16_t)(b->papp_sum / b->papp_n) : 0;
     r->papp_max = b->papp_max;
     r->iinst_max = b->iinst_max;
+    r->temp_min = b->temp_ok ? temp_pack(b->temp_min) : 0;
 }
 
 static void bucket_sample(bucket_t *b, const meter_state_t *st)
 {
+    if (st->temp_ok && (!b->temp_ok || st->temp_c < b->temp_min)) {
+        b->temp_ok = true;
+        b->temp_min = st->temp_c;
+    }
     if (!st->tic_valid || st->tic_lost) {
         b->linky_gap = true;
         return;

@@ -96,7 +96,9 @@ static void apply_config(const app_config_t *c)
     s_leak.night_end_h = c->leak_night_end_h;
     s_leak.night_max_l = c->leak_night_max_l;
     s_leak.absence = c->absence_mode;
-    s_tamper_enabled = c->tamper_enabled && s_tamper_gpio >= 0;
+    /* the temperature sensor may use the same pin: its traffic is not an alarm */
+    s_tamper_enabled = c->tamper_enabled && s_tamper_gpio >= 0 &&
+                       !(c->temp_enabled && CONFIG_APP_TEMP_GPIO == CONFIG_APP_TAMPER_GPIO);
     if (!s_tamper_enabled && st->tamper) {
         st->tamper = false;
         st->alarm_seq++;

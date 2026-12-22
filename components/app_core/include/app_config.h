@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define APP_CONFIG_VERSION 2
+#define APP_CONFIG_VERSION 3
 
 typedef struct {
     /* --- network --- */
@@ -59,6 +59,11 @@ typedef struct {
     bool ha_discovery;           /* publish Home Assistant MQTT discovery */
     char ha_prefix[32];          /* discovery prefix, "homeassistant" */
     bool setup_done;             /* first-boot wizard completed */
+
+    /* --- version 3 --- */
+    bool temp_enabled;           /* DS18B20 on the water pipe */
+    uint16_t frost_warn_x10;     /* tenths of a degree C, >= 0 */
+    uint16_t frost_alarm_x10;
 } app_config_t;
 
 enum { TIC_MODE_AUTO = 0, TIC_MODE_HISTORIQUE = 1, TIC_MODE_STANDARD = 2 };

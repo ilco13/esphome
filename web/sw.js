@@ -2,7 +2,7 @@
 /* Service worker: network first, the cached page is shown when the module
  * cannot be reached (it then says "hors ligne"). Only active over HTTPS or on
  * localhost: browsers refuse service workers on plain http://esp.home. */
-const CACHE = 'esphome-v1';
+const CACHE = 'esphome-v2';
 const SHELL = ['/', '/admin.html', '/app.css', '/app.js', '/admin.js', '/icon.svg', '/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

@@ -1,4 +1,5 @@
 #include "history_sd.h"
+#include "temp_logic.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,8 +31,13 @@ bool history_sd_mounted(void) { return s_state == SD_MOUNTED; }
 #if CONFIG_APP_SD_ENABLE
 #include "esp_vfs_fat.h"
 #include "sdmmc_cmd.h"
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "driver/sdspi_host.h"
+#include "driver/spi_common.h"
+#else
 #include "driver/sdmmc_host.h"
 #include "sd_pwr_ctrl_by_on_chip_ldo.h"
+#endif
 
 #define MOUNT "/sdcard"
 #define ROOT  MOUNT "/HIST"
@@ -39,16 +45,49 @@ bool history_sd_mounted(void) { return s_state == SD_MOUNTED; }
 #define BATCH 128
 
 static sdmmc_card_t *s_card;
-static sd_pwr_ctrl_handle_t s_pwr;
 
 /* ------------------------------------------------------------ mount */
 
 static esp_err_t do_mount(bool format_if_needed)
 {
+    const esp_vfs_fat_sdmmc_mount_config_t mc = {
+        .format_if_mount_failed = format_if_needed,
+        .max_files = 4,
+        .allocation_unit_size = 32 * 1024,
+    };
+#if CONFIG_IDF_TARGET_ESP32S3
+    /* ESP32-S3-ETH: slot wired for SPI, on its own bus (the W5500 has SPI2) */
+    static bool bus_ok;
+    if (!bus_ok) {
+        const spi_bus_config_t bus = {
+            .mosi_io_num = CONFIG_APP_SD_MOSI_GPIO,
+            .miso_io_num = CONFIG_APP_SD_MISO_GPIO,
+            .sclk_io_num = CONFIG_APP_SD_SCLK_GPIO,
+            .quadwp_io_num = -1,
+            .quadhd_io_num = -1,
+            .max_transfer_sz = 4096,
+        };
+        esp_err_t err = spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "SD SPI bus: %s", esp_err_to_name(err));
+            return err;
+        }
+        bus_ok = true;
+    }
+    sdmmc_host_t host = SDSPI_HOST_DEFAULT();
+    host.slot = SPI3_HOST;
+    host.max_freq_khz = SDMMC_FREQ_DEFAULT;
+    sdspi_device_config_t dev = SDSPI_DEVICE_CONFIG_DEFAULT();
+    dev.host_id = SPI3_HOST;
+    dev.gpio_cs = CONFIG_APP_SD_CS_GPIO;
+    return esp_vfs_fat_sdspi_mount(MOUNT, &host, &dev, &mc, &s_card);
+#else
+    /* ESP32-P4-ETH: 4-bit SDMMC, slot powered by an on-chip LDO */
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.slot = SDMMC_HOST_SLOT_0;
     host.max_freq_khz = SDMMC_FREQ_DEFAULT;
 #if CONFIG_APP_SD_LDO_CHAN >= 0
+    static sd_pwr_ctrl_handle_t s_pwr;
     if (!s_pwr) {
         sd_pwr_ctrl_ldo_config_t ldo = {.ldo_chan_id = CONFIG_APP_SD_LDO_CHAN};
         if (sd_pwr_ctrl_new_on_chip_ldo(&ldo, &s_pwr) != ESP_OK) {
@@ -60,12 +99,8 @@ static esp_err_t do_mount(bool format_if_needed)
 #endif
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();   /* slot 0: IOMUX pins 39-44 */
     slot.width = 4;
-    const esp_vfs_fat_sdmmc_mount_config_t mc = {
-        .format_if_mount_failed = format_if_needed,
-        .max_files = 4,
-        .allocation_unit_size = 32 * 1024,
-    };
     return esp_vfs_fat_sdmmc_mount(MOUNT, &host, &slot, &mc, &s_card);
+#endif
 }
 
 static void unmount(const char *why)
@@ -151,7 +186,7 @@ static bool save_marker(void)
 
 static const char HEADER[] =
     "ts;date;wh;wh_hc;eau_l;papp_moy_va;papp_max_va;iinst_max_a;index_linky_wh;index_hc_wh;index_eau_l;flags;"
-    "tempo_bleu_wh;tempo_blanc_wh;tempo_rouge_wh;option;crc\n";
+    "tempo_bleu_wh;tempo_blanc_wh;tempo_rouge_wh;option;temp_min_c;crc\n";
 
 static void file_for(hist_res_t res, uint32_t ts, char *dir, size_t dsz, char *file, size_t fsz)
 {
@@ -187,6 +222,9 @@ static int format_line(hist_res_t res, const hist_rec_t *r, char *buf, size_t sz
                      (unsigned long long)r->linky_total_wh, (unsigned long long)r->offpeak_total_wh,
                      (unsigned long long)r->water_index_l, r->flags,
                      r->tempo_daw[0] * 10UL, r->tempo_daw[1] * 10UL, r->tempo_daw[2] * 10UL, r->tariff);
+    int t10;                    /* files started before this column existed have shorter lines */
+    if (temp_unpack(r->temp_min, &t10)) n += snprintf(buf + n, sz - (size_t)n, ";%.1f", t10 / 10.0);
+    else n += snprintf(buf + n, sz - (size_t)n, ";");
     n += snprintf(buf + n, sz - (size_t)n, ";%08lx\n", (unsigned long)crc_str(buf, (size_t)n));
     return n;
 }
@@ -197,10 +235,12 @@ static bool parse_line(char *line, hist_rec_t *r)
     if (!bar || line[0] < '0' || line[0] > '9') return false;     /* header / garbage */
     uint32_t crc = (uint32_t)strtoul(bar + 1, NULL, 16);
     if (crc != crc_str(line, (size_t)(bar - line))) return false;   /* corrupted line */
+    *bar = 0;                   /* older lines have no temperature: do not read the CRC as one */
     unsigned long ts, wh, hc, l;
     unsigned pa, pm, ii, fl, opt = 0;
     unsigned long tb = 0, tw = 0, tr = 0;
     unsigned long long lt, ht, wt;
+    float temp = 0;
     char date[24];
     /* the date field contains a space for minute / hour lines: skip it as two tokens max */
     char *p = strchr(line, ';');
@@ -209,9 +249,9 @@ static bool parse_line(char *line, hist_rec_t *r)
     if (!q) return false;
     (void)date;
     if (sscanf(line, "%lu", &ts) != 1) return false;
-    if (sscanf(q + 1, "%lu;%lu;%lu;%u;%u;%u;%llu;%llu;%llu;%u;%lu;%lu;%lu;%u",
-               &wh, &hc, &l, &pa, &pm, &ii, &lt, &ht, &wt, &fl, &tb, &tw, &tr, &opt) < 10)
-        return false;
+    int nf = sscanf(q + 1, "%lu;%lu;%lu;%u;%u;%u;%llu;%llu;%llu;%u;%lu;%lu;%lu;%u;%f",
+                    &wh, &hc, &l, &pa, &pm, &ii, &lt, &ht, &wt, &fl, &tb, &tw, &tr, &opt, &temp);
+    if (nf < 10) return false;
     memset(r, 0, sizeof *r);
     r->ts = (uint32_t)ts;
     r->wh = (uint32_t)wh;
@@ -228,6 +268,7 @@ static bool parse_line(char *line, hist_rec_t *r)
     r->tempo_daw[1] = (uint16_t)(tw / 10);
     r->tempo_daw[2] = (uint16_t)(tr / 10);
     r->tariff = (uint8_t)opt;
+    if (nf >= 15) r->temp_min = temp_pack(temp);
     return true;
 }
 

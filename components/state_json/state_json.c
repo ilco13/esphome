@@ -124,6 +124,14 @@ cJSON *state_json_water(const meter_state_t *st, const hist_totals_t *today,
         cJSON_AddNumberToObject(o, "last_pulse_s_ago",
                                 (double)((esp_timer_get_time() - st->last_pulse_us) / 1000000));
     }
+    if (st->temp_enabled) {            /* pipe temperature: null while there is no recent value */
+        if (st->temp_ok) {
+            int t10 = (int)(st->temp_c * 10.0f + (st->temp_c < 0 ? -0.5f : 0.5f));
+            cJSON_AddNumberToObject(o, "temp_c", t10 / 10.0);
+        } else {
+            cJSON_AddNullToObject(o, "temp_c");
+        }
+    }
     return o;
 }
 
@@ -137,6 +145,8 @@ cJSON *state_json_alarms(const meter_state_t *st)
     if (st->leak & LEAK_ABSENCE) cJSON_AddItemToArray(r, cJSON_CreateString("absence"));
     cJSON_AddBoolToObject(o, "tamper", st->tamper);
     cJSON_AddBoolToObject(o, "tic_lost", st->tic_lost);
+    cJSON_AddNumberToObject(o, "frost", st->frost);          /* 0 none, 1 warning, 2 alarm */
+    cJSON_AddBoolToObject(o, "temp_lost", st->temp_lost);
     cJSON_AddNumberToObject(o, "anomalies", history_anomalies(NULL, 0));   /* aberrant values awaiting review */
     return o;
 }

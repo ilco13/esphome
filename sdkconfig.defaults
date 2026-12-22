@@ -1,16 +1,10 @@
-# --- Target / chip -----------------------------------------------------------
-CONFIG_IDF_TARGET="esp32p4"
-# Most Waveshare ESP32-P4-ETH boards ship with chip revision v1.x.
-# If yours reports v3.x at boot, remove this line (and run `idf.py fullclean`).
-CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y
+# Common to both boards. Per board: sdkconfig.defaults.esp32p4 (Waveshare ESP32-P4-ETH)
+# and sdkconfig.defaults.esp32s3 (Waveshare ESP32-S3-ETH), added by ESP-IDF for the selected target.
 
 # --- Flash / PSRAM -----------------------------------------------------------
-CONFIG_ESPTOOLPY_FLASHSIZE_32MB=y
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
-CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 CONFIG_SPIRAM=y
-CONFIG_SPIRAM_SPEED_200M=y
 CONFIG_SPIRAM_USE_MALLOC=y
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=4096
 

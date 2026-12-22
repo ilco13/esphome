@@ -49,6 +49,9 @@ void app_config_defaults(app_config_t *c)
     c->ha_discovery = true;
     strcpy(c->ha_prefix, "homeassistant");
     c->setup_done = false;
+    c->temp_enabled = false;
+    c->frost_warn_x10 = 30;
+    c->frost_alarm_x10 = 10;
 }
 
 typedef struct {
@@ -74,6 +77,7 @@ static size_t version_size(uint32_t v)
 {
     switch (v) {
     case 1: return offsetof(app_config_t, tic_mode);
+    case 2: return offsetof(app_config_t, temp_enabled);
     case APP_CONFIG_VERSION: return sizeof(app_config_t);
     default: return 0;
     }
@@ -99,7 +103,7 @@ esp_err_t app_config_init(void)
                     ESP_LOGI(TAG, "configuration loaded");
                     return ESP_OK;
                 }
-                s_cfg.setup_done = true;            /* existing installation: no wizard */
+                if (v == 1) s_cfg.setup_done = true;            /* existing installation: no wizard */
                 ESP_LOGI(TAG, "configuration migrated from version %lu", (unsigned long)v);
                 return save(&s_cfg);
             }
@@ -168,6 +172,7 @@ static const field_t FIELDS[] = {
     J_U16(leak_night_max_l), J_BOOL(absence_mode), J_BOOL(tamper_enabled), J_BOOL(tamper_active_low),
     J_BOOL(sd_export),
     J_U8(tic_mode), J_BOOL(ha_discovery), J_STR(ha_prefix), J_BOOL(setup_done),
+    J_BOOL(temp_enabled), J_U16(frost_warn_x10), J_U16(frost_alarm_x10),
 };
 
 static bool is_secret(const char *name) { return strcmp(name, "mqtt_pass") == 0; }
@@ -232,6 +237,7 @@ esp_err_t app_config_from_json(app_config_t *c, const char *json)
     if (err == ESP_OK) {
         if (c->leak_night_start_h > 23 || c->leak_night_end_h > 23) err = ESP_ERR_INVALID_ARG;
         if (c->pulse_min_low_ms < 1 || c->pulse_min_high_ms < 1 || c->liters_per_pulse < 1) err = ESP_ERR_INVALID_ARG;
+        if (c->frost_warn_x10 > 200 || c->frost_alarm_x10 > c->frost_warn_x10) err = ESP_ERR_INVALID_ARG;
         if (c->mqtt_interval_s < 1 || c->tic_timeout_s < 2) err = ESP_ERR_INVALID_ARG;
     }
     return err;

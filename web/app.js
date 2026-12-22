@@ -163,13 +163,14 @@ class Chart {
       }
     }
     ymax = opts.ymax || Chart.niceMax(ymax * 1.05);
-    const y = (v) => T + ph - (v / ymax) * ph;
+    const ymin = opts.ymin || 0;
+    const y = (v) => T + ph - ((v - ymin) / (ymax - ymin)) * ph;
     g.strokeStyle = line;
     g.fillStyle = muted;
     g.lineWidth = 1;
     g.textAlign = 'right';
     for (let k = 0; k <= 4; k++) {
-      const v = (ymax * k) / 4, yy = Math.round(y(v)) + 0.5;
+      const v = ymin + ((ymax - ymin) * k) / 4, yy = Math.round(y(v)) + 0.5;
       g.beginPath(); g.moveTo(L, yy); g.lineTo(L + pw, yy); g.stroke();
       g.fillText(opts.fmtY(v), L - 6, yy + 4);
     }
@@ -193,9 +194,12 @@ class Chart {
       g.strokeStyle = s.color;
       g.lineWidth = 1.5;
       g.beginPath();
+      let pen = false;                   /* null = no data: leave a gap */
       for (let i = 0; i < n; i++) {
+        if (s.data[i] === null) { pen = false; continue; }
         const xx = L + (i + 0.5) * bw, yy = y(s.data[i] || 0);
-        i ? g.lineTo(xx, yy) : g.moveTo(xx, yy);
+        pen ? g.lineTo(xx, yy) : g.moveTo(xx, yy);
+        pen = true;
       }
       g.stroke();
     }
@@ -209,7 +213,7 @@ class Chart {
     const {L, pw, n} = this.geom;
     const i = Math.floor(((mx - L) / pw) * n);
     if (i < 0 || i >= n) { this.tip.style.display = 'none'; return; }
-    const lines = [o.tipX(o.x[i])].concat(o.series.map((s) => `${s.name} : ${o.fmtTip(s.data[i] || 0, s)}`));
+    const lines = [o.tipX(o.x[i])].concat(o.series.map((s) => `${s.name} : ${s.data[i] === null ? '–' : o.fmtTip(s.data[i] || 0, s)}`));
     this.tip.innerHTML = lines.map((l) => `<div>${l}</div>`).join('');
     this.tip.style.display = 'block';
     const tw = this.tip.offsetWidth;
@@ -295,6 +299,7 @@ function byMonth(d) {
   const cols = ['wh', 'hc', 'l', 'pa', 'pm', 'tb', 'tw', 'tr'];
   const out = {t: []};
   cols.forEach((c) => out[c] = []);
+  out.te = [];
   let key = null;
   d.t.forEach((t, i) => {
     const dt = new Date(t * 1000);
@@ -303,10 +308,13 @@ function byMonth(d) {
       key = k;
       out.t.push(new Date(dt.getFullYear(), dt.getMonth(), 1).getTime() / 1000);
       cols.forEach((c) => out[c].push(0));
+      out.te.push(null);
     }
     const j = out.t.length - 1;
     ['wh', 'hc', 'l', 'tb', 'tw', 'tr'].forEach((c) => out[c][j] += (d[c] ? d[c][i] : 0));
     out.pm[j] = Math.max(out.pm[j], d.pm[i]);
+    const te = d.te ? d.te[i] : null;
+    if (te !== null && (out.te[j] === null || te < out.te[j])) out.te[j] = te;
   });
   out.n = out.t.length;
   return out;
@@ -327,15 +335,16 @@ const Dashboard = {
     this.cElec = new Chart($('c_elec'));
     this.cWater = new Chart($('c_water'));
     this.cStandby = new Chart($('c_standby'));
-    /* zooming one history chart zooms the other */
-    this.cElec.onzoom = (z) => { this.cWater.zoom = z; this.cWater.render(); };
-    this.cWater.onzoom = (z) => { this.cElec.zoom = z; this.cElec.render(); };
+    /* zooming one history chart zooms the others */
+    this.cTemp = new Chart($('c_temp'));
+    const linked = [this.cElec, this.cWater, this.cTemp];
+    linked.forEach((c) => c.onzoom = (z) => linked.forEach((o) => { if (o !== c) { o.zoom = z; o.render(); } }));
     window.addEventListener('themechange', () => { this.loadHistory(); this.loadStandby(); this.renderTotals(); });
     document.querySelectorAll('#tabs button[data-r]').forEach((b) => b.onclick = () => {
       document.querySelectorAll('#tabs button[data-r]').forEach((x) => x.classList.toggle('active', x === b));
       this.res = b.dataset.r;
       this.offset = 0;
-      this.cElec.zoom = this.cWater.zoom = null;
+      this.cElec.zoom = this.cWater.zoom = this.cTemp.zoom = null;
       this.loadHistory();
     });
     $('h_prev').onclick = () => { this.offset++; this.loadHistory(); };
@@ -406,8 +415,12 @@ const Dashboard = {
       msgs.push('Fuite d\'eau suspectée (' + (a.leak_reasons || []).map((r) => why[r] || r).join(', ') + ')');
     }
     if (a.tamper) msgs.push('Alarme du module IZAR (fraude / câble)');
+    if (a.frost === 2) msgs.push(`Risque de gel : tuyau d'eau à ${w.temp_c === null || w.temp_c === undefined ? '?' : fmt1.format(w.temp_c)} °C`);
     $('alarm').textContent = msgs.join(' · ');
     $('alarm').classList.toggle('show', msgs.length > 0);
+    $('frostwarn').textContent = a.temp_lost ? 'Sonde de température du tuyau muette : le gel n\'est plus surveillé (vérifiez le câble)'
+      : a.frost === 1 ? `Froid : tuyau d'eau à ${fmt1.format(w.temp_c)} °C, surveillez le gel` : '';
+    $('frostwarn').classList.toggle('show', !!a.temp_lost || a.frost === 1);
     $('ticwarn').classList.toggle('show', !!a.tic_lost);
     $('anomwarn').textContent = a.anomalies ? `${a.anomalies} valeur(s) aberrante(s) dans l'historique : vérifier et corriger dans Réglages › Données →` : '';
     $('anomwarn').classList.toggle('show', !!a.anomalies);
@@ -468,6 +481,11 @@ const Dashboard = {
       $('w_today').textContent = fmt0.format(w.today_l || 0);
       $('w_month').textContent = fmt3.format((w.month_l || 0) / 1000);
       $('w_year').textContent = `Cette année ${fmt1.format((w.year_l || 0) / 1000)} m³`;
+      $('temp_tile').classList.toggle('hidden', w.temp_c === undefined);
+      if (w.temp_c !== undefined) {
+        $('temp').textContent = w.temp_c === null ? '–' : fmt1.format(w.temp_c);
+        $('temp_sub').textContent = a.temp_lost ? 'sonde muette' : w.temp_c === null ? 'en attente de la sonde' : ['pas de risque de gel', 'froid : à surveiller', 'risque de gel'][a.frost || 0];
+      }
       const ago = w.last_pulse_s_ago;
       $('w_last').textContent = ago === undefined ? 'Aucune impulsion depuis le démarrage'
         : `Dernière impulsion il y a ${ago < 120 ? ago + ' s' : Math.round(ago / 60) + ' min'}`;
@@ -539,6 +557,18 @@ const Dashboard = {
     this.cWater.draw({x: d.t, series: ws, fmtX: fx, tipX: tip, fmtY: (v) => fmt0.format(v),
                       fmtTip: (v) => fmt0.format(v) + ' L'});
     legend($('t_water'), ws);
+
+    /* lowest pipe temperature of each interval, only when a sensor recorded something */
+    const te = (d.te || []).map((v) => (v === null ? null : v / 10));
+    const seen = te.filter((v) => v !== null);
+    $('temp_chart').classList.toggle('hidden', !seen.length);
+    if (seen.length) {
+      const lo = seen.reduce((a, v) => Math.min(a, v)), hi = seen.reduce((a, v) => Math.max(a, v));
+      const ts = [{name: `Température ${step === 'minute' ? '' : 'minimale '}du tuyau (°C)`, color: cssVar('--warn'), type: 'line', data: te}];
+      this.cTemp.draw({x: d.t, series: ts, fmtX: fx, tipX: tip, ymin: Math.floor((lo - 1) / 4) * 4, ymax: Math.ceil((hi + 1) / 4) * 4,
+                       fmtY: (v) => fmt0.format(v), fmtTip: (v) => fmt1.format(v) + ' °C'});
+      legend($('t_temp'), ts);
+    }
   },
 
   async loadTotals() {

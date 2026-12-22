@@ -10,6 +10,7 @@ Admin password: "admin" (a change is required first, as on the device).
 Scenario switches (open in the browser):
     /mock?leak=1      /mock?leak=0       leak alarm
     /mock?tamper=1    /mock?tic_lost=1   other alarms
+    /mock?temp=-2.5   /mock?temp=lost   /mock?temp=off   pipe temperature sensor
     /mock?tri=1                          three-phase Linky
     /mock?contrat=base|hchp|ejp|tempo    tariff option
     /mock?standard=1                     TIC mode standard (voltage...)
@@ -54,6 +55,13 @@ START = time.time()
 
 # --------------------------------------------------------------------------- fake history
 
+# /mock?board=...: same values as main/Kconfig.projbuild
+BOARDS = {f"{b}-v{v}": {"board": f"ESP32-{b.upper()}-ETH", "plaque": v,
+                        "pins": dict(zip(("tic_rx", "led", "pulse", "tamper", "temp"), pins))}
+          for b, v, pins in (("p4", 1, (21, 20, 22, 23, 23)), ("p4", 2, (18, 17, 33, 23, 6)),
+                             ("s3", 1, (17, 21, 16, 18, 18)), ("s3", 2, (48, 47, 1, 18, 41)))}
+
+
 def is_offpeak(ts):
     """HC 22:30-06:30 local time."""
     lt = time.localtime(ts)
@@ -86,6 +94,17 @@ def papp_model(ts, rnd):
     water_heater = 2200 if is_offpeak(ts) and 0.5 < (h + 1.5) % 24 < 3.5 else 0
     spikes = 2000 if rnd.random() < 0.02 else 0  # oven, kettle...
     return max(120, (base + morning + evening) * winter * 0.7 + water_heater + spikes + rnd.gauss(0, 60))
+
+
+def temp_model(ts, res):
+    """Tenths of a degree; the sensor was installed 5 months ago and was unplugged for a few hours."""
+    now = time.time()
+    if ts < now - 150 * 86400 or now - 30 * 3600 < ts < now - 26 * 3600:
+        return None
+    lt = time.localtime(ts)
+    daily = -2 if res == "day" else 2 * math.sin((lt.tm_hour - 9) / 24 * 2 * math.pi)
+    t = 10 - 8 * math.cos((lt.tm_yday - 20) / 365 * 2 * math.pi) + daily + 1.5 * math.sin(ts / 86400 * 1.3)
+    return round(t * 2) * 5
 
 
 def water_model(ts, rnd):
@@ -184,7 +203,7 @@ LINKY_EVENTS = [{"ts": int(time.time()) - 12 * 86400, "from_wh": 59_812_345, "to
 S = {
     "papp": 800.0, "hc": IDX_HC, "hp": IDX_HP, "water": WATER_L, "flow": 0.0,
     "pulses": 0, "rejected": 0, "last_pulse": None, "tap_until": 0,
-    "leak": [], "tamper": False, "tic_lost": False, "tri": False, "contrat": "hchp", "standard": False, "prod": False,
+    "leak": [], "tamper": False, "tic_lost": False, "tri": False, "contrat": "hchp", "standard": False, "prod": False, "temp": 7.4,
 }
 CONFIG = {
     "hostname": "linky-eau", "dhcp": True, "ip": "", "netmask": "", "gateway": "", "dns": "",
@@ -196,6 +215,7 @@ CONFIG = {
     "liters_per_pulse": 1, "leak_continuous_min": 60, "leak_night_start_h": 1, "leak_night_end_h": 5,
     "leak_night_max_l": 20, "absence_mode": False, "tamper_enabled": False, "tamper_active_low": True,
     "sd_export": True, "tic_mode": 0, "ha_discovery": True, "ha_prefix": "homeassistant", "setup_done": False,
+    "temp_enabled": True, "frost_warn_x10": 30, "frost_alarm_x10": 10,
 }
 SD = {"state": "no_fs", "total": 31_914_983_424, "used": 0, "exported": [0, 0, 0], "busy": False}
 CPU = {"core0": [], "core1": []}
@@ -329,7 +349,13 @@ def live():
     if s["last_pulse"]:
         water["last_pulse_s_ago"] = int(time.time() - s["last_pulse"])
     alarms = {"leak": bool(s["leak"]), "leak_reasons": s["leak"], "tamper": s["tamper"], "tic_lost": s["tic_lost"],
-              "anomalies": len(ANOMALIES)}
+              "anomalies": len(ANOMALIES), "frost": 0, "temp_lost": False}
+    if CONFIG["temp_enabled"]:
+        t = s["temp"]
+        water["temp_c"] = t
+        alarms["temp_lost"] = t is None
+        if t is not None:
+            alarms["frost"] = 2 if t * 10 <= CONFIG["frost_alarm_x10"] else 1 if t * 10 <= CONFIG["frost_warn_x10"] else 0
     return {"ts": int(time.time()), "linky": linky, "water": water, "alarms": alarms}
 
 
@@ -377,7 +403,7 @@ def diag():
         p, r = S["pulses"], S["rejected"]
     up = int(time.time() - START) + 3 * 86400 + 5 * 3600
     return {"version": "0.1.0-mock", "idf": "v6.1.1", "build": "Dec 18 2026", "partition": "ota_0",
-            "uptime_s": up, "reset_reason": 1, "pins": {"tic_rx": 21, "led": 20, "pulse": 22, "tamper": 23}, "heap_internal_free": 402_112, "heap_internal_min": 371_840,
+            "uptime_s": up, "reset_reason": 1, **BOARDS[S.get("board", "p4-v1")], "heap_internal_free": 402_112, "heap_internal_min": 371_840,
             "psram_free": 32_901_120, "ip": "127.0.0.1", "mac": "e8:f6:0a:e4:28:c2", "time_valid": True,
             "mqtt_connected": True, "sd": True, "sd_total_mb": 30436, "sd_free_mb": 30410, "sd_write_ok": True,
             "tic": {"frames_ok": up // 2, "frames_bad": 3, "frames_aborted": 1, "groups_ok": up * 6, "groups_bad": 4,
@@ -465,8 +491,14 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 if "leak" in q:
                     S["leak"] = ["continuous", "night"] if q["leak"] == "1" else []
+                if q.get("board") in BOARDS:
+                    S["board"] = q["board"]
                 if "tamper" in q:
                     S["tamper"] = q["tamper"] == "1"
+                if "temp" in q:
+                    CONFIG["temp_enabled"] = q["temp"] != "off"
+                    if q["temp"] != "off":
+                        S["temp"] = None if q["temp"] == "lost" else float(q["temp"])
                 if "tic_lost" in q:
                     S["tic_lost"] = q["tic_lost"] == "1"
                 if "tri" in q:
@@ -657,6 +689,7 @@ class Handler(BaseHTTPRequestHandler):
         out = {"res": res, "n": len(sel), "tariff": ["base", "hchp", "ejp", "tempo"].index(contrat) + 1}
         for k in ("t", "wh", "hc", "l", "pa", "pm", "f", "tb", "tw", "tr"):
             out[k] = [r[k] for r in sel]
+        out["te"] = [temp_model(r["t"], res) for r in sel]
         if contrat == "base":
             out["hc"] = [0] * len(sel)
         if contrat != "tempo":

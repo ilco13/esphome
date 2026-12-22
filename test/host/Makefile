@@ -3,8 +3,8 @@
 ROOT := ../..
 CFLAGS := -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined \
           -I$(ROOT)/components/tic/include -I$(ROOT)/components/water/include -I$(ROOT)/components/web/include
-SRCS := test_main.c test_tic.c test_water.c test_sha.c $(ROOT)/components/web/sha256.c \
-        $(ROOT)/components/tic/tic_parser.c $(ROOT)/components/water/water_logic.c
+SRCS := test_main.c test_tic.c test_water.c test_sha.c test_temp.c $(ROOT)/components/web/sha256.c \
+        $(ROOT)/components/tic/tic_parser.c $(ROOT)/components/water/water_logic.c $(ROOT)/components/water/temp_logic.c
 
 all: run
 build/tests: $(SRCS) test.h

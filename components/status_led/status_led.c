@@ -31,7 +31,7 @@ static void led_task(void *arg)
 
         bool blink = (tick / 10) % 2;   /* 1 Hz */
         if (pulse_hold > 0) { pulse_hold--; set(0, 0, 40); }
-        else if (st.leak || st.tamper) set(blink ? 60 : 0, 0, 0);
+        else if (st.leak || st.tamper || st.frost >= 2) set(blink ? 60 : 0, 0, 0);
         else if (frame_hold > 0) { frame_hold--; set(0, 30, 0); }
         else if (st.tic_lost || !net_is_up()) set(blink ? 40 : 0, blink ? 15 : 0, 0);
         else set(0, 2, 0);              /* all good: dim green */

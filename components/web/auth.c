@@ -37,7 +37,7 @@ static esp_err_t store(const char *pw, bool must_change)
 {
     uint8_t salt[16], hash[32];
     esp_fill_random(salt, sizeof salt);
-    pbkdf2_sha256((const uint8_t *)pw, strlen(pw), salt, sizeof salt, ITER, hash, sizeof hash);
+    app_pbkdf2_sha256((const uint8_t *)pw, strlen(pw), salt, sizeof salt, ITER, hash, sizeof hash);
     nvs_handle_t h;
     esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
     if (err != ESP_OK) return err;
@@ -77,7 +77,7 @@ esp_err_t auth_init(void)
 bool auth_verify_password(const char *pw)
 {
     uint8_t hash[32];
-    pbkdf2_sha256((const uint8_t *)pw, strlen(pw), s_salt, sizeof s_salt, ITER, hash, sizeof hash);
+    app_pbkdf2_sha256((const uint8_t *)pw, strlen(pw), s_salt, sizeof s_salt, ITER, hash, sizeof hash);
     return ct_equal(hash, s_hash, sizeof hash);
 }
 

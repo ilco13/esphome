@@ -19,6 +19,9 @@ static const char *TAG = "mqtt";
 static esp_mqtt_client_handle_t s_client;
 static volatile bool s_connected;
 static volatile bool s_restart = true;
+static volatile uint32_t s_conn_gen;    /* +1 at each connection: the task sees even a short outage */
+static volatile bool s_ha_online;       /* Home Assistant (re)started: publish discovery and states again */
+static char s_ha_status[64];
 static app_config_t s_cfg;
 static char s_lwt_topic[96];
 
@@ -45,8 +48,10 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     switch ((esp_mqtt_event_id_t)id) {
     case MQTT_EVENT_CONNECTED: {
         ESP_LOGI(TAG, "connected");
+        s_conn_gen++;
         s_connected = true;
         esp_mqtt_client_publish(s_client, s_lwt_topic, "online", 0, 1, 1);
+        if (s_cfg.ha_discovery) esp_mqtt_client_subscribe(s_client, s_ha_status, 1);
         /* device info, retained */
         cJSON *o = cJSON_CreateObject();
         char ip[16], mac[18];
@@ -64,6 +69,16 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         if (s_connected) ESP_LOGW(TAG, "disconnected");
         s_connected = false;
         break;
+    case MQTT_EVENT_DATA: {
+        esp_mqtt_event_handle_t ev = data;
+        size_t n = strlen(s_ha_status);
+        if (ev->topic_len == (int)n && !memcmp(ev->topic, s_ha_status, n) &&
+            ev->data_len == 6 && !memcmp(ev->data, "online", 6)) {
+            ESP_LOGI(TAG, "Home Assistant online");
+            s_ha_online = true;
+        }
+        break;
+    }
     default:
         break;
     }
@@ -109,7 +124,7 @@ static void ha_publish(const ha_ent_t *e, bool enable)
     cJSON_AddItemToObject(d, "identifiers", cJSON_CreateStringArray((const char *[]){s_devid}, 1));
     cJSON_AddStringToObject(d, "name", "ESPhome");
     cJSON_AddStringToObject(d, "manufacturer", "DIY");
-    cJSON_AddStringToObject(d, "model", "Waveshare ESP32-P4-ETH · Linky + eau");
+    cJSON_AddStringToObject(d, "model", "Waveshare " CONFIG_APP_BOARD_NAME " · Linky + eau");
     cJSON_AddStringToObject(d, "sw_version", esp_app_get_description()->version);
     char ip[16];
     net_get_ip(ip, sizeof ip);
@@ -147,6 +162,11 @@ static void ha_discovery(const meter_state_t *st)
         {"binary_sensor", "izar_alarme", "Alarme module IZAR", "eau", "{{ 'ON' if value_json.tamper else 'OFF' }}", NULL, "tamper", NULL, NULL},
     };
     for (size_t i = 0; i < sizeof FIXED / sizeof FIXED[0]; i++) ha_publish(&FIXED[i], on);
+
+    ha_ent_t tmp = {"sensor", "eau_temperature", "Température tuyau d'eau", "eau", "{{ value_json.temp_c }}", "°C", "temperature", "measurement", NULL};
+    ha_publish(&tmp, on && s_cfg.temp_enabled);
+    ha_ent_t gel = {"binary_sensor", "gel", "Risque de gel", "eau", "{{ 'ON' if value_json.frost else 'OFF' }}", NULL, "cold", NULL, NULL};
+    ha_publish(&gel, on && s_cfg.temp_enabled);
 
     ha_ent_t hc = {"sensor", "hc_pct_today", "Part heures creuses aujourd'hui", "linky",
                    "{{ value_json.today.hc_pct }}", "%", NULL, "measurement", "mdi:percent"};
@@ -260,6 +280,7 @@ static void client_start(void)
     app_config_get(&s_cfg);
     if (!s_cfg.mqtt_enabled || !s_cfg.mqtt_uri[0]) return;
     topic(s_lwt_topic, sizeof s_lwt_topic, "status");
+    snprintf(s_ha_status, sizeof s_ha_status, "%s/status", s_cfg.ha_prefix);
     char mac[18];
     net_get_mac(mac, sizeof mac);
     int k = snprintf(s_devid, sizeof s_devid, "esphome_");
@@ -310,9 +331,11 @@ static void mqtt_task(void *arg)
     (void)arg;
     int64_t last_pub = 0;
     uint8_t prev_leak = 0;
-    bool prev_tamper = false, prev_lost = false;
+    bool prev_tamper = false, prev_lost = false, prev_tlost = false;
+    uint8_t prev_frost = 0;
     uint32_t prev_seq = 0;
     bool first = true, was_connected = false;
+    uint32_t seen_gen = 0;
     int ha_tariff = -1;
     bool ha_prod = false, ha_std = false;
 
@@ -325,6 +348,15 @@ static void mqtt_task(void *arg)
             first = true;
         }
         if (!s_connected) { was_connected = false; continue; }
+        /* new connection (possibly after an outage too short to be seen above) or HA restart:
+         * discovery, current alarms and states are published again right away */
+        if (s_conn_gen != seen_gen || s_ha_online) {
+            if (s_conn_gen != seen_gen) ESP_LOGI(TAG, "(re)connected: publishing everything");
+            seen_gen = s_conn_gen;
+            s_ha_online = false;
+            was_connected = false;
+            first = true;
+        }
 
         meter_state_t st;
         meter_state_get(&st);
@@ -349,6 +381,11 @@ static void mqtt_task(void *arg)
             }
             if (st.tamper != prev_tamper || (first && st.tamper)) publish_alarm("tamper", st.tamper, NULL);
             if (st.tic_lost != prev_lost || (first && st.tic_lost)) publish_alarm("tic_lost", st.tic_lost, NULL);
+            if (st.frost != prev_frost || (first && st.frost))
+                publish_alarm("frost", st.frost != 0, st.frost == 2 ? "alarm" : st.frost == 1 ? "warning" : NULL);
+            if (st.temp_lost != prev_tlost || (first && st.temp_lost)) publish_alarm("temp_lost", st.temp_lost, NULL);
+            prev_frost = st.frost;
+            prev_tlost = st.temp_lost;
             prev_leak = st.leak;
             prev_tamper = st.tamper;
             prev_lost = st.tic_lost;
@@ -373,6 +410,10 @@ static void mqtt_task(void *arg)
         cJSON *w = state_json_water(&st, &td, &mo, &yr);
         cJSON_AddBoolToObject(w, "leak", st.leak != 0);
         cJSON_AddBoolToObject(w, "tamper", st.tamper);
+        if (st.temp_enabled) {
+            cJSON_AddNumberToObject(w, "frost", st.frost);
+            cJSON_AddBoolToObject(w, "temp_lost", st.temp_lost);
+        }
         cJSON_AddNumberToObject(w, "ts", ts);
         publish_json("eau", w, true);
         cJSON_Delete(w);

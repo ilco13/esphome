@@ -26,6 +26,7 @@
 <main>
   <div id="alarm" class="banner"></div>
   <div id="ticwarn" class="banner warn">Linky : aucune trame reçue (vérifiez le câble TIC)</div>
+  <div id="frostwarn" class="banner warn"></div>
   <a id="anomwarn" class="banner warn" href="/admin.html#donnees" style="text-decoration:none"></a>
 
   <h2>Électricité <span id="contrat" class="pill off" style="vertical-align:2px"></span></h2>
@@ -68,6 +69,9 @@
     <div class="card tile water"><div class="label">Ce mois</div>
       <div class="value"><span id="w_month">–</span><span class="unit">m³</span></div>
       <div class="sub" id="w_year">–</div></div>
+    <div class="card tile water hidden" id="temp_tile"><div class="label">Température du tuyau</div>
+      <div class="value"><span id="temp">–</span><span class="unit">°C</span></div>
+      <div class="sub" id="temp_sub"></div></div>
   </div>
 
   <h2>Historique</h2>
@@ -86,6 +90,10 @@
     <div class="chart" id="c_elec"></div>
     <div class="chart-title" id="t_water"></div>
     <div class="chart" id="c_water"></div>
+    <div id="temp_chart" class="hidden">
+      <div class="chart-title" id="t_temp"></div>
+      <div class="chart" id="c_temp" style="height:170px"></div>
+    </div>
   </div>
 
   <h2>Comparaisons</h2>

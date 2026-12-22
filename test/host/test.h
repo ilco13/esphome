@@ -10,3 +10,4 @@ extern int g_fail, g_checks;
 void run_tic_tests(void);
 void run_water_tests(void);
 void run_sha_tests(void);
+void run_temp_tests(void);

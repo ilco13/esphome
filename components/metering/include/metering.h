@@ -17,6 +17,8 @@ extern "C" {
 esp_err_t tic_reader_start(void);
 
 esp_err_t water_meter_start(void);
+/* Optional DS18B20 on the pipe (core 0, low priority). */
+esp_err_t temp_sensor_start(void);
 /* Manual correction of the index (litres), logged and persisted. */
 esp_err_t water_meter_set_index(uint64_t new_index_l);
 /* Acknowledge (clear) latched leak alarms. */

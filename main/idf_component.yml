@@ -3,4 +3,6 @@ dependencies:
   espressif/mqtt: "^1.2.0"
   espressif/cjson: "^1.7.19"
   espressif/led_strip: "^3.0.0"
+  espressif/onewire_bus: "^1.1.2"
+  espressif/w5500: "^2.0.1"      # Ethernet of the ESP32-S3-ETH
   espressif/mdns: "^1.16.0"

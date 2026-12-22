@@ -147,9 +147,33 @@
             <tr><td>commun de l'alarme</td><td><b>GND</b></td></tr>
           </table>
           <p>La couleur des fils dépend de la version du module : reportez-vous à sa notice. Si le comptage ne fonctionne pas, inversez les deux fils de l'impulsion, car le module peut être polarisé.</p>
-          <p class="sub"><b>Câble de 15 m près du 230 V :</b> utilisez du câble blindé à paire torsadée et reliez le blindage au GND <b>côté ESP uniquement</b>. Ajoutez près de la carte une résistance de tirage de 2,2 kΩ entre GPIO22 et 3V3, ainsi qu'une diode TVS 5 V entre GPIO22 et GND. Le montage complet, éventuellement avec un optocoupleur, est décrit dans docs/pulse_input.md. Le compteur « impulsions rejetées » de l'aperçu doit rester à 0.</p>
+          <p class="sub"><b>Câble de 15 m près du 230 V :</b> utilisez du câble blindé à paire torsadée et reliez le blindage au GND <b>côté ESP uniquement</b>. Ajoutez près de la carte une résistance de tirage de 2,2 kΩ entre <span data-pin="pulse">GPIO22</span> et 3V3, ainsi qu'une diode TVS 5 V entre <span data-pin="pulse">GPIO22</span> et GND. Le montage complet, éventuellement avec un optocoupleur, est décrit dans docs/pulse_input.md. Le compteur « impulsions rejetées » de l'aperçu doit rester à 0.</p>
         </div>
         <div class="hdr-map" data-use="eau"></div>
+      </div>
+    </div>
+
+    <div class="cols">
+      <form class="cfg card">
+        <h3>Surveillance du gel</h3>
+        <p id="temp_state">–</p>
+        <div class="row"><label>Sonde DS18B20 <span class="tip" tabindex="0" data-tip="Sonde de température posée contre le tuyau d'eau. Elle utilise la même entrée que le fil d'alarme IZAR, qui est alors ignoré.">i</span></label>
+          <input type="checkbox" name="temp_enabled"></div>
+        <div class="row"><label>Avertir à partir de <span class="tip" tabindex="0" data-tip="Bandeau orange sur le tableau de bord et message MQTT.">i</span></label>
+          <div class="unit-in"><input type="number" name="frost_warn" min="0" max="20" step="0.5"><span>°C</span></div></div>
+        <div class="row"><label>Alarme à partir de <span class="tip" tabindex="0" data-tip="Bandeau rouge, LED rouge clignotante et message MQTT. La sonde est précise à 0,5 °C près et le tuyau peut être plus froid ailleurs : gardez au moins 1 °C.">i</span></label>
+          <div class="unit-in"><input type="number" name="frost_alarm" min="0" max="20" step="0.5"><span>°C</span></div></div>
+        <div class="save"><button class="btn primary" disabled>Enregistrer</button><span class="msg"></span></div>
+      </form>
+      <div class="card">
+        <h3>Branchement de la sonde</h3>
+        <table class="wire-tab">
+          <tr><th>DS18B20</th><th>Waveshare</th></tr>
+          <tr><td>DATA (souvent jaune)</td><td><b data-pin="temp">GPIO23</b> + résistance de 2,2 kΩ vers 3V3</td></tr>
+          <tr><td>VDD (souvent rouge)</td><td><b>3V3</b> à travers 100 Ω</td></tr>
+          <tr><td>GND (souvent noir)</td><td><b>GND</b>, commun avec l'IZAR</td></tr>
+        </table>
+        <p class="sub">Les couleurs varient selon les fabricants : vérifiez la fiche de la sonde. Une sonde inversée chauffe et peut être détruite. Fixez-la contre le tuyau à l'endroit le plus froid, sous un isolant.</p>
       </div>
     </div>
 
@@ -230,9 +254,9 @@
 
     <div class="cols">
       <div class="card">
-        <h3>Historique en mémoire flash <span class="tip" tabindex="0" data-tip="La mémoire flash (16 Mo) garde ~3 mois au pas minute, ~13 ans au pas horaire et ~45 ans au pas journalier. Au-delà, la carte microSD prend le relais.">i</span></h3>
+        <h3>Historique en mémoire flash <span class="tip" tabindex="0" data-tip="La durée conservée en mémoire flash est indiquée pour chaque pas. Au-delà, la carte microSD prend le relais.">i</span></h3>
         <div id="rings"></div>
-        <h3 style="margin-top:16px">Exporter en CSV <span class="tip" tabindex="0" data-tip="Fichier séparé par des points-virgules, lisible par Excel ou LibreOffice. Les minutes ne sont conservées que ~3 mois en flash (plus si la carte microSD est présente).">i</span></h3>
+        <h3 style="margin-top:16px">Exporter en CSV <span class="tip" tabindex="0" data-tip="Fichier séparé par des points-virgules, lisible par Excel ou LibreOffice. Les minutes ne sont conservées que 2 à 3 mois en flash (plus si la carte microSD est présente).">i</span></h3>
         <div class="unit-in">
           <select id="exp_res" style="width:auto"><option value="day">par jour</option><option value="hour">par heure</option><option value="min">par minute</option></select>
           du <input type="date" id="exp_from" style="width:auto"> au <input type="date" id="exp_to" style="width:auto">

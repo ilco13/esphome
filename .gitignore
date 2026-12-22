@@ -2,8 +2,9 @@ build/
 managed_components/
 sdkconfig
 sdkconfig.old
-dependencies.lock
+dependencies.lock*
 test/host/build/
 .vscode/
 __pycache__/
 .DS_Store
+build_*/

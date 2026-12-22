@@ -5,24 +5,36 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({'&': '&amp;', '<': '&lt
 const dt = (ts, o) => new Date(ts * 1000).toLocaleString('fr-FR', o || {weekday: 'short', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'});
 const m3 = (l) => fmt3.format(l / 1000);
 
-/* Waveshare ESP32-P4-ETH side headers, seen from the component side,
- * USB-C at the top: [left column, right column], top to bottom. */
-const HEADER = [
-  ['GPIO54', 'GPIO19', 'GND', 'GPIO18', 'GPIO17', 'GPIO16', 'GPIO15', 'GND', 'GPIO14', 'GPIO6',
-   'GPIO5', 'GPIO4', 'GND', 'GPIO3', 'GPIO2', 'GPIO8', 'GPIO7', 'GND', 'GPIO24', 'GPIO25'],
-  ['VBUS', 'VSYS', 'GND', 'EN', '3V3', 'GPIO20', 'GPIO21', 'GND', 'GPIO22', 'GPIO23',
-   'RUN', 'GPIO26', 'GND', 'GPIO27', 'GPIO32', 'GPIO33', 'GPIO46', 'GND', 'GPIO47', 'GPIO48'],
-];
-const PIN_DEFAULTS = {tic_rx: 21, led: 20, pulse: 22, tamper: 23};
+/* Side headers of the supported boards, seen with the USB-C / VBUS end at the top:
+ * [left column, right column], top to bottom. Same layout, other GPIO numbers. */
+const gp = (l) => l.split(' ').map((n) => (/^\d+$/.test(n) ? 'GPIO' + n : n));
+const BOARDS = {
+  'ESP32-P4-ETH': {
+    header: [gp('54 19 GND 18 17 16 15 GND 14 6 5 4 GND 3 2 8 7 GND 24 25'),
+      gp('VBUS VSYS GND EN 3V3 20 21 GND 22 23 RUN 26 GND 27 32 33 46 GND 47 48')],
+    pins: {tic_rx: 21, led: 20, pulse: 22, tamper: 23, temp: 23},
+    top: 'USB-C', bottom: 'Ethernet', note: 'Carte vue côté composants, port USB-C en haut.',
+  },
+  'ESP32-S3-ETH': {
+    header: [gp('20 19 GND 48 47 46 45 GND 42 41 40 39 GND 38 37 36 35 GND 34 33'),
+      gp('VBUS VSYS GND EN 3V3 21 17 GND 16 18 RUN 15 GND 3 2 1 0 GND 44 43')],
+    pins: {tic_rx: 17, led: 21, pulse: 16, tamper: 18, temp: 18},
+    top: 'Ethernet, USB-C dessous', bottom: 'carte microSD dessous', note: 'Carte vue côté prise Ethernet, celle-ci en haut.',
+  },
+};
+/* form fields shown in units, stored in tenths */
+const X10 = {pulse_max_rate: 'pulse_max_rate_x10', frost_warn: 'frost_warn_x10', frost_alarm: 'frost_alarm_x10'};
 
 /* Draws both headers and highlights the pins used by one function
  * ('linky' or 'eau'); GND/3V3 are marked on the pin nearest to the signals. */
-function renderWiring(pins) {
-  pins = Object.assign({}, PIN_DEFAULTS, pins || {});
+function renderWiring(pins, name) {
+  const board = BOARDS[name] || BOARDS['ESP32-P4-ETH'];
+  const HEADER = board.header;
+  pins = Object.assign({}, board.pins, pins || {});
   document.querySelectorAll('[data-pin]').forEach((b) => b.textContent = 'GPIO' + pins[b.dataset.pin]);
   const uses = {
     linky: [[pins.tic_rx, 'TIC (UEXT 4)'], [pins.led, 'LED (UEXT 10)']],
-    eau: [[pins.pulse, 'impulsion'], [pins.tamper, 'alarme']],
+    eau: [[pins.pulse, 'impulsion'], [pins.tamper, pins.temp === pins.tamper ? 'alarme, sonde' : 'alarme'], [pins.temp, pins.temp === pins.tamper ? 'alarme, sonde' : 'sonde']],
   };
   const nearest = (col, row, name) => {
     let best = -1;
@@ -50,9 +62,9 @@ function renderWiring(pins) {
       return `<span class="pin ${kind}${mark[c + ':' + r] ? ' on' : ''}">${n}</span>`;
     };
     const role = (c, r, side) => `<span class="role ${side}">${esc(mark[c + ':' + r] || '')}</span>`;
-    let h = '<div class="usb">USB-C</div><div class="hdr-grid">';
+    let h = `<div class="usb">${board.top}</div><div class="hdr-grid">`;
     for (let r = 0; r < 20; r++) h += role(0, r, 'l') + pin(0, r) + '<span></span>' + pin(1, r) + role(1, r, 'r');
-    h += '</div><div class="usb">Ethernet</div><p class="sub">Carte vue côté composants, port USB-C en haut.</p>';
+    h += `</div><div class="usb">${board.bottom}</div><p class="sub">${board.note}</p>`;
     el.innerHTML = h;
   });
 }
@@ -192,7 +204,7 @@ const Admin = {
   fill(f) {
     for (const el of f.elements) {
       if (!el.name) continue;
-      if (el.name === 'pulse_max_rate') { el.value = this.cfg.pulse_max_rate_x10 / 10; continue; }
+      if (X10[el.name]) { if (this.cfg[X10[el.name]] !== undefined) el.value = this.cfg[X10[el.name]] / 10; continue; }
       if (el.name === 'mqtt_pass') { el.value = ''; continue; }
       const v = this.cfg[el.name];
       if (v === undefined) continue;
@@ -211,12 +223,13 @@ const Admin = {
     const out = {};
     for (const el of f.elements) {
       if (!el.name) continue;
-      if (el.name === 'pulse_max_rate') { out.pulse_max_rate_x10 = Math.round(parseFloat(el.value || 0) * 10); continue; }
+      if (X10[el.name]) { out[X10[el.name]] = Math.round(parseFloat(el.value || 0) * 10); continue; }
       if (el.type === 'checkbox') out[el.name] = el.checked;
       else if (el.type === 'number' || el.dataset.num) out[el.name] = Number(el.value);
       else out[el.name] = el.value;
     }
     const m = f.querySelector('.save .msg');
+    if (out.frost_alarm_x10 > out.frost_warn_x10) return this.msg(m, 'Le seuil d\'alarme doit être inférieur ou égal au seuil d\'avertissement', false);
     try {
       const r = await postJSON('/api/admin/config', out);
       this.cfg = await api('/api/admin/config');
@@ -242,9 +255,13 @@ const Admin = {
       ? `<span class="pill bad">ALARME</span> ${a.leak_reasons.map((r) => why[r] || r).join(', ')}`
       : '<span class="pill ok">Aucune fuite détectée</span>';
     $('b_ack').disabled = !a.leak;
+    $('temp_state').innerHTML = w.temp_c === undefined ? '<span class="pill off">Sonde désactivée</span>'
+      : a.temp_lost ? '<span class="pill bad">Sonde muette</span> vérifiez le câble et la résistance de 2,2 kΩ'
+      : w.temp_c === null ? '<span class="pill warn">En attente de la sonde</span>'
+      : `<span class="big">${fmt1.format(w.temp_c)}<span class="unit">°C</span></span> <span class="pill ${['ok', 'warn', 'bad'][a.frost || 0]}">${['Pas de risque', 'Froid', 'Risque de gel'][a.frost || 0]}</span>`;
     this.previewIndex();
 
-    this.badge('bd_eau', a.leak || a.tamper ? '!' : '', 'bad');
+    this.badge('bd_eau', a.leak || a.tamper || a.frost || a.temp_lost ? '!' : '', a.leak || a.tamper || a.frost === 2 ? 'bad' : 'warn');
     this.badge('bd_linky', a.tic_lost ? '!' : '', 'bad');
     this.badge('bd_donnees', a.anomalies ? String(a.anomalies) : '', 'warn');
 
@@ -255,7 +272,9 @@ const Admin = {
     $('status').innerHTML = [
       st('linky', 'Linky', a.tic_lost ? 'Perdu' : l && l.papp !== undefined ? 'Reçu' : 'En attente', a.tic_lost ? 'bad' : l && l.papp !== undefined ? 'ok' : 'warn',
          l && l.papp !== undefined ? `${fmt0.format(l.papp)} VA · ${l.periode || l.ptec || ''}` : 'aucune trame valide'),
-      st('eau', 'Eau', a.leak ? 'Fuite ?' : a.tamper ? 'Alarme IZAR' : 'OK', a.leak || a.tamper ? 'bad' : 'ok', `${m3(w.index_l)} m³ · ${fmt1.format(w.flow_lpm || 0)} L/min`),
+      st('eau', 'Eau', a.leak ? 'Fuite ?' : a.tamper ? 'Alarme IZAR' : a.frost === 2 ? 'Risque de gel' : a.temp_lost ? 'Sonde muette' : a.frost ? 'Froid' : 'OK',
+         a.leak || a.tamper || a.frost === 2 ? 'bad' : a.temp_lost || a.frost ? 'warn' : 'ok',
+         `${m3(w.index_l)} m³ · ${fmt1.format(w.flow_lpm || 0)} L/min` + (typeof w.temp_c === 'number' ? ` · ${fmt1.format(w.temp_c)} °C` : '')),
       st('donnees', 'Historique', a.anomalies ? `${a.anomalies} à vérifier` : 'Cohérent', a.anomalies ? 'warn' : 'ok',
          a.anomalies ? 'valeurs aberrantes détectées' : 'aucune valeur aberrante'),
       st('donnees', 'Carte microSD', sd ? {mounted: 'OK', absent: 'Absente', no_fs: 'À formater', error: 'Erreur'}[sd.state] : '…',
@@ -561,7 +580,7 @@ const Admin = {
     let d;
     try { d = await api('/api/admin/diag'); } catch (e) { return; }
     this.diagData = d;
-    if (d.pins) renderWiring(d.pins);
+    if (d.pins) renderWiring(d.pins, d.board);
     const up = d.uptime_s;
     const upTxt = `${Math.floor(up / 86400)} j ${Math.floor((up % 86400) / 3600)} h ${Math.floor((up % 3600) / 60)} min`;
     $('fw_version').textContent = `Version installée : ${d.version} (${d.build}), partition ${d.partition}`;
@@ -580,6 +599,7 @@ const Admin = {
       ['Index incohérents ignorés', fmt0.format(t.index_rejected || 0), 'Index qui reculent ou progressent plus vite que la puissance souscrite ne le permet : erreur de transmission non détectée par le checksum.'],
     ].map(([k, v, tip]) => `<tr><td>${k} <span class="tip" tabindex="0" data-tip="${esc(tip)}">i</span></td><td>${v}</td></tr>`).join('') + '</table>';
     const kv = [
+      ['Carte', `${d.board || 'ESP32-P4-ETH'}, plaque v${d.plaque || 1}`],
       ['Version', `${d.version} (IDF ${d.idf}, ${d.build}) – partition ${d.partition}`],
       ['Réseau', `${d.ip} · ${d.mac}`], ['En service depuis', upTxt],
       ['Heure synchronisée', d.time_valid ? 'oui' : 'non'], ['MQTT', d.mqtt_connected ? 'connecté' : 'déconnecté'],

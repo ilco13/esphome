@@ -1,19 +1,57 @@
 menu "Linky / Eau - App pins"
 
+    choice APP_PLAQUE
+        prompt "Perfboard the pins below are wired for"
+        default APP_PLAQUE_V1
+        help
+            Both perfboards fit both Waveshare boards: the header of the
+            ESP32-S3-ETH has the same layout as the ESP32-P4-ETH, only the
+            GPIO numbers differ.
+        config APP_PLAQUE_V1
+            bool "v1 (hardware/plaque_10x24_double_face.svg)"
+        config APP_PLAQUE_V2
+            bool "v2 (hardware/plaque_v2.svg)"
+    endchoice
+
+    config APP_BOARD_NAME
+        string
+        default "ESP32-S3-ETH" if IDF_TARGET_ESP32S3
+        default "ESP32-P4-ETH"
+
     config APP_TIC_RX_GPIO
         int "TIC RX GPIO (EthTInfo UEXT pin 4)"
+        default 48 if IDF_TARGET_ESP32S3 && APP_PLAQUE_V2
+        default 17 if IDF_TARGET_ESP32S3
+        default 18 if APP_PLAQUE_V2
         default 21
     config APP_LED_GPIO
         int "RGB status LED data GPIO (EthTInfo UEXT pin 10), -1 = none"
+        default 47 if IDF_TARGET_ESP32S3 && APP_PLAQUE_V2
+        default 21 if IDF_TARGET_ESP32S3
+        default 17 if APP_PLAQUE_V2
         default 20
     config APP_PULSE_GPIO
         int "Water pulse input GPIO"
+        default 1 if IDF_TARGET_ESP32S3 && APP_PLAQUE_V2
+        default 16 if IDF_TARGET_ESP32S3
+        default 33 if APP_PLAQUE_V2
         default 22
     config APP_TAMPER_GPIO
         int "IZAR alarm / tamper input GPIO, -1 = none"
+        default 18 if IDF_TARGET_ESP32S3
         default 23
+    config APP_TEMP_GPIO
+        int "DS18B20 temperature sensor GPIO (1-Wire), -1 = none"
+        default 41 if IDF_TARGET_ESP32S3 && APP_PLAQUE_V2
+        default 18 if IDF_TARGET_ESP32S3
+        default 6 if APP_PLAQUE_V2
+        default 23
+        help
+            May be the same as the IZAR alarm input: enabling the sensor in the
+            settings then disables that input.
     config APP_RESET_BUTTON_GPIO
-        int "Factory reset button GPIO (BOOT button), held 10 s at power-on"
+        int "Factory reset button GPIO (BOOT button), held 10 s, -1 = none"
+        default 0 if IDF_TARGET_ESP32S3
         default 35
 
     config APP_ETH_PHY_ADDR
@@ -21,13 +59,39 @@ menu "Linky / Eau - App pins"
         default 1
     config APP_ETH_PHY_RST_GPIO
         int "Ethernet PHY reset GPIO"
+        default 9 if IDF_TARGET_ESP32S3
         default 51
-    config APP_ETH_MDC_GPIO
-        int "Ethernet MDC GPIO"
-        default 31
-    config APP_ETH_MDIO_GPIO
-        int "Ethernet MDIO GPIO"
-        default 52
+
+    if IDF_TARGET_ESP32P4
+        config APP_ETH_MDC_GPIO
+            int "Ethernet MDC GPIO"
+            default 31
+        config APP_ETH_MDIO_GPIO
+            int "Ethernet MDIO GPIO"
+            default 52
+    endif
+
+    if IDF_TARGET_ESP32S3
+        config APP_W5500_INT_GPIO
+            int "W5500 interrupt GPIO"
+            default 10
+        config APP_W5500_MOSI_GPIO
+            int "W5500 MOSI GPIO"
+            default 11
+        config APP_W5500_MISO_GPIO
+            int "W5500 MISO GPIO"
+            default 12
+        config APP_W5500_SCLK_GPIO
+            int "W5500 SCLK GPIO"
+            default 13
+        config APP_W5500_CS_GPIO
+            int "W5500 CS GPIO"
+            default 14
+        config APP_W5500_CLOCK_MHZ
+            int "W5500 SPI clock (MHz)"
+            default 20
+            range 5 40
+    endif
 
     config APP_SD_ENABLE
         bool "Use the onboard microSD slot for CSV export"
@@ -35,5 +99,20 @@ menu "Linky / Eau - App pins"
     config APP_SD_LDO_CHAN
         int "On-chip LDO channel powering the SD slot (-1 = none)"
         default 4
-        depends on APP_SD_ENABLE
+        depends on APP_SD_ENABLE && IDF_TARGET_ESP32P4
+
+    if APP_SD_ENABLE && IDF_TARGET_ESP32S3
+        config APP_SD_CS_GPIO
+            int "SD CS GPIO"
+            default 4
+        config APP_SD_MISO_GPIO
+            int "SD MISO GPIO"
+            default 5
+        config APP_SD_MOSI_GPIO
+            int "SD MOSI GPIO"
+            default 6
+        config APP_SD_SCLK_GPIO
+            int "SD SCLK GPIO"
+            default 7
+    endif
 endmenu

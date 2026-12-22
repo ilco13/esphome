@@ -3,7 +3,16 @@
 #include <time.h>
 #include "app_config.h"
 #include "esp_eth.h"
+#include "sdkconfig.h"
+#if CONFIG_IDF_TARGET_ESP32S3
+#include "esp_eth_mac_w5500.h"
+#include "esp_eth_phy_w5500.h"
+#include "driver/gpio.h"
+#include "driver/spi_master.h"
+#include "esp_mac.h"
+#else
 #include "esp_eth_mac_esp.h"
+#endif
 #include "esp_netif.h"
 #include "esp_netif_sntp.h"
 #include "esp_sntp.h"
@@ -93,6 +102,66 @@ static void apply_static_ip(const app_config_t *c)
     }
 }
 
+/* The only board-specific part: MAC + PHY. Called from core 0, so the receive
+ * task and the interrupts stay there, away from the metering core. */
+#if CONFIG_IDF_TARGET_ESP32S3
+static esp_err_t eth_install(void)
+{
+    esp_err_t err = gpio_install_isr_service(0);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) return err;
+    const spi_bus_config_t bus = {
+        .mosi_io_num = CONFIG_APP_W5500_MOSI_GPIO,
+        .miso_io_num = CONFIG_APP_W5500_MISO_GPIO,
+        .sclk_io_num = CONFIG_APP_W5500_SCLK_GPIO,
+        .quadwp_io_num = -1,
+        .quadhd_io_num = -1,
+    };
+    err = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
+    if (err != ESP_OK) return err;
+    spi_device_interface_config_t dev = {
+        .mode = 0,
+        .clock_speed_hz = CONFIG_APP_W5500_CLOCK_MHZ * 1000 * 1000,
+        .spics_io_num = CONFIG_APP_W5500_CS_GPIO,
+        .queue_size = 20,
+    };
+    eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
+    mac_config.flags |= ETH_MAC_FLAG_PIN_TO_CORE;
+    eth_w5500_config_t w5500 = ETH_W5500_DEFAULT_CONFIG(SPI2_HOST, &dev);
+    w5500.base.int_gpio_num = CONFIG_APP_W5500_INT_GPIO;
+    eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
+    phy_config.phy_addr = CONFIG_APP_ETH_PHY_ADDR;
+    phy_config.reset_gpio_num = CONFIG_APP_ETH_PHY_RST_GPIO;
+    esp_eth_mac_t *mac = esp_eth_mac_new_w5500(&w5500, &mac_config);
+    esp_eth_phy_t *phy = esp_eth_phy_new_w5500(&phy_config);
+    if (!mac || !phy) return ESP_ERR_NO_MEM;
+    esp_eth_config_t ecfg = ETH_DEFAULT_CONFIG(mac, phy);
+    err = esp_eth_driver_install(&ecfg, &s_eth);
+    if (err != ESP_OK) return err;
+    uint8_t addr[6];                                /* the W5500 has no address of its own */
+    err = esp_read_mac(addr, ESP_MAC_ETH);
+    if (err != ESP_OK) return err;
+    return esp_eth_ioctl(s_eth, ETH_CMD_S_MAC_ADDR, addr);
+}
+#else
+static esp_err_t eth_install(void)
+{
+    eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
+    mac_config.flags |= ETH_MAC_FLAG_PIN_TO_CORE;
+    eth_esp32_emac_config_t emac = ETH_ESP32_EMAC_DEFAULT_CONFIG();   /* P4: RMII pins 28-30,34,35,49,50 */
+    emac.smi_gpio.mdc_num = CONFIG_APP_ETH_MDC_GPIO;
+    emac.smi_gpio.mdio_num = CONFIG_APP_ETH_MDIO_GPIO;
+    esp_eth_mac_t *mac = esp_eth_mac_new_esp32(&emac, &mac_config);
+
+    eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
+    phy_config.phy_addr = CONFIG_APP_ETH_PHY_ADDR;
+    phy_config.reset_gpio_num = CONFIG_APP_ETH_PHY_RST_GPIO;
+    esp_eth_phy_t *phy = esp_eth_phy_new_generic(&phy_config);   /* IP101GRI is IEEE 802.3 compliant */
+
+    esp_eth_config_t ecfg = ETH_DEFAULT_CONFIG(mac, phy);
+    return esp_eth_driver_install(&ecfg, &s_eth);
+}
+#endif
+
 esp_err_t net_eth_start(void)
 {
     app_config_t cfg;
@@ -107,20 +176,7 @@ esp_err_t net_eth_start(void)
     strlcpy(s_hostname, cfg.hostname, sizeof s_hostname);
     esp_netif_set_hostname(s_netif, s_hostname);
 
-    eth_mac_config_t mac_config = ETH_MAC_DEFAULT_CONFIG();
-    mac_config.flags |= ETH_MAC_FLAG_PIN_TO_CORE;   /* emac_rx on core 0 (we are called from core 0) */
-    eth_esp32_emac_config_t emac = ETH_ESP32_EMAC_DEFAULT_CONFIG();   /* P4: RMII pins 28-30,34,35,49,50 */
-    emac.smi_gpio.mdc_num = CONFIG_APP_ETH_MDC_GPIO;
-    emac.smi_gpio.mdio_num = CONFIG_APP_ETH_MDIO_GPIO;
-    esp_eth_mac_t *mac = esp_eth_mac_new_esp32(&emac, &mac_config);
-
-    eth_phy_config_t phy_config = ETH_PHY_DEFAULT_CONFIG();
-    phy_config.phy_addr = CONFIG_APP_ETH_PHY_ADDR;
-    phy_config.reset_gpio_num = CONFIG_APP_ETH_PHY_RST_GPIO;
-    esp_eth_phy_t *phy = esp_eth_phy_new_generic(&phy_config);   /* IP101GRI is IEEE 802.3 compliant */
-
-    esp_eth_config_t ecfg = ETH_DEFAULT_CONFIG(mac, phy);
-    ESP_ERROR_CHECK(esp_eth_driver_install(&ecfg, &s_eth));
+    ESP_ERROR_CHECK(eth_install());
     esp_eth_ioctl(s_eth, ETH_CMD_G_MAC_ADDR, s_mac);
     ESP_ERROR_CHECK(esp_netif_attach(s_netif, esp_eth_new_netif_glue(s_eth)));
 

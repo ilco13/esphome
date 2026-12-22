@@ -12,6 +12,11 @@ Settings: admin page → **MQTT**. Base topic `<base>` defaults to `esphome`.
 
 States are also published immediately when an alarm changes.
 
+If the broker goes away, the module retries every 5 s. A dead broker is noticed within about 45 s
+(30 s keep-alive); a restarted one at once. On every new connection it publishes `status`, `info`,
+the discovery messages, the states and the active alarms again, so a broker without persistence
+gets everything back. Messages queued during the outage (at most 32 KB) are dropped after 30 s.
+
 ## `<base>/linky` (e.g. `esphome/linky`)
 
 ```json
@@ -43,8 +48,14 @@ States are also published immediately when an alarm changes.
 
 ```json
 {"index_l":123456,"index_m3":123.456,"flow_lpm":6.0,"today_l":245,"month_l":4210,"year_l":61000,
- "pulses_boot":512,"rejected":0,"last_pulse_s_ago":12,"leak":false,"tamper":false,"ts":1766053200}
+ "pulses_boot":512,"rejected":0,"last_pulse_s_ago":12,"leak":false,"tamper":false,"temp_c":7.5,"frost":0,"temp_lost":false,"ts":1766053200}
 ```
+
+`temp_c`, `frost` and `temp_lost` are only present when the DS18B20 sensor is enabled in the settings:
+
+* `temp_c`: pipe temperature in °C, `null` when there is no valid reading.
+* `frost`: 0 = normal, 1 = cold (warning threshold), 2 = frost alarm.
+* `temp_lost`: `true` when the sensor stopped answering.
 
 ## `<base>/alarm`
 
@@ -52,14 +63,14 @@ States are also published immediately when an alarm changes.
 {"type":"leak","active":true,"detail":"continuous night ","ts":1766053200}
 ```
 
-`type` is one of `leak`, `tamper` or `tic_lost`.
+`type` is one of `leak`, `tamper`, `tic_lost`, `frost` (`detail`: `warning` or `alarm`) or `temp_lost`.
 
 ## Jeedom (MQTT Manager / jMQTT)
 
 1. Create an equipment subscribed to `esphome/#`.
 2. Add info commands with a JSON path, for example:
    * `esphome/linky` → `papp` (Puissance, VA), `index.HCHC`, `index.HCHP`, `today.wh`, `today.hc_pct`
-   * `esphome/eau` → `index_m3`, `flow_lpm`, `today_l`, `leak`
+   * `esphome/eau` → `index_m3`, `flow_lpm`, `today_l`, `leak`, `temp_c`, `frost`
    * `esphome/status` → online / offline
 3. For leak notifications, trigger a scenario on `esphome/alarm` when `type == "leak"` and `active == true`.
 
@@ -73,9 +84,12 @@ up without any YAML:
 * electricity: apparent power, Linky total index, today / this month (kWh), current, tariff period,
   one index per tariff period (HC, HP, Tempo colours…), share of off-peak hours, Tempo colour of today
   and tomorrow, voltage (mode standard), injected energy and power (producers);
-* water: index (m³), flow, today / this month (L), leak and IZAR tamper (binary sensors);
+* water: index (m³), flow, today / this month (L), leak and IZAR tamper (binary sensors),
+  pipe temperature and frost risk when the DS18B20 is enabled;
 * connectivity of the Linky (binary sensor). Availability follows `<base>/status`.
 
 Energy sensors use `state_class: total_increasing`, so they can be added directly to the Energy
 dashboard (electricity: "Index Linky" or the per-period indexes; water: "Index eau").
 Turning the option off removes the entities (empty retained messages).
+The module also subscribes to `homeassistant/status` (the discovery prefix + `/status`): when Home
+Assistant sends `online` after a restart, discovery and states are published again.

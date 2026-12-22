@@ -1,6 +1,6 @@
-# Linky + compteur d'eau – ESP32-P4-ETH
+# Linky + compteur d'eau – ESP32-P4-ETH / ESP32-S3-ETH
 
-ESP-IDF firmware for a **Waveshare ESP32-P4-ETH** that:
+ESP-IDF firmware for a **Waveshare ESP32-P4-ETH** or **ESP32-S3-ETH** (one source tree) that:
 
 * reads the Linky TIC (historique mode, 1200 bd 7E1) through the **EthTInfo** shield;
 * counts water pulses from a **Diehl IZAR PULSE** (1 L/pulse), with noise filtering, flow rate, leak and tamper alarms;
@@ -30,7 +30,7 @@ components/
   water/        debounce / rate limit / flow / leak logic (pure C, unit-tested)
   app_core/     settings (NVS), shared meter state, water index storage
   metering/     UART reader, pulse ISR, water task, persistence task
-  net_eth/      IP101 Ethernet, DHCP/static, SNTP (Europe/Paris), mDNS
+  net_eth/      Ethernet (P4: IP101, S3: W5500 on SPI), DHCP/static, SNTP (Europe/Paris), mDNS
   history/      minute / hour / day rings in a raw flash partition + microSD CSV
   state_json/   JSON views shared by the web UI and MQTT
   web/          HTTP server, auth (PBKDF2-SHA256), API, WebSocket, OTA
@@ -47,18 +47,30 @@ Needs ESP-IDF **v6.1** (tested with v6.1.1).
 
 ```sh
 . ~/.espressif/tools/activate_idf_v6.1.1.sh
-idf.py set-target esp32p4      # first time only
-idf.py build
-idf.py -p /dev/cu.usbserial-XXXX flash monitor
+tools/build.sh p4-v1                                   # or p4-v2, s3-v1, s3-v2
+tools/build.sh p4-v1 -p /dev/cu.usbmodemXXXX flash monitor
 ```
 
-> **Chip revision:** `sdkconfig.defaults` selects ESP32-P4 rev < 3, which is what
+The first part is the board, the second the [perfboard](hardware/README.md) it is plugged into (`v1` is also the
+wiring described in [docs/wiring.md](docs/wiring.md)). Each variant is built in its own `build_<variant>/`.
+
+| | ESP32-P4-ETH | ESP32-S3-ETH |
+|---|---|---|
+| settings | `sdkconfig.defaults` + `.esp32p4` | `sdkconfig.defaults` + `.esp32s3` |
+| partitions | `partitions.csv` (32 MB) | `partitions_16mb.csv` (16 MB) |
+| Ethernet / microSD | internal MAC + IP101 / SDMMC | W5500 on SPI2 / SPI3 |
+
+Everything else is common code; board differences are limited to `eth_install()` (net_eth), `do_mount()` (history_sd),
+the ring sizes (history) and `main/Kconfig.projbuild`. The S3 version has only been compiled so far, not run on a board.
+
+> **Chip revision:** `sdkconfig.defaults` (`.esp32p4`) selects ESP32-P4 rev < 3, which is what
 > most Waveshare boards ship with. If the boot log reports chip revision v3.x,
-> remove `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y` from `sdkconfig.defaults`, then run
-> `rm sdkconfig && idf.py fullclean build`.
+> remove `CONFIG_ESP32P4_SELECTS_REV_LESS_V3=y` from `sdkconfig.defaults.esp32p4`, delete
+> the `build_p4_*` directory and build again.
 
 Later updates go through the admin page: **Mise à jour du firmware**, then upload
-`build/linky_eau.bin`. If the new image crashes in its first 30 s, the bootloader
+`build_<variant>/linky_eau.bin`. An image for the other chip is refused, but one for the other perfboard is not: check
+the variant (Réglages shows "Carte … plaque v…"). If the new image crashes in its first 30 s, the bootloader
 rolls back to the previous one.
 
 Host unit tests (TIC parser, water logic, SHA-256/PBKDF2):
@@ -77,14 +89,14 @@ make -C test/host
 
 ## History storage
 
-The raw partition `history` (16 MB) holds three append-only rings of 64-byte
+The raw partition `history` (16 MB, 9 MB on the S3) holds three append-only rings of 64-byte
 records with a CRC. A torn write after a power cut is simply skipped.
 
-| Ring   | Size | Capacity                |
-|--------|------|-------------------------|
-| minute | 8 MB | ~91 days                |
-| hour   | 7 MB | ~13 years               |
-| day    | 1 MB | ~45 years               |
+| Ring   | P4   | Capacity                | S3     | Capacity  |
+|--------|------|-------------------------|--------|-----------|
+| minute | 8 MB | ~91 days                | 5 MB   | ~56 days  |
+| hour   | 7 MB | ~13 years               | 3.5 MB | ~6.5 years|
+| day    | 1 MB | ~45 years               | 0.5 MB | ~22 years |
 
 Consumption during a reboot or power cut is attributed to the first bucket after
 it, because each bucket starts from the absolute indexes stored in the previous

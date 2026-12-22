@@ -37,7 +37,7 @@ typedef struct __attribute__((packed)) {
     uint64_t offpeak_total_wh; /* absolute off-peak index at bucket end */
     uint16_t tempo_daw[3];  /* Tempo: energy per colour in the bucket, deca-Wh (bleu, blanc, rouge) */
     uint8_t tariff;         /* TARIFF_* at the end of the bucket */
-    uint8_t reserved;
+    uint8_t temp_min;       /* lowest pipe temperature, temp_pack() format (0 = none) */
     uint32_t crc;           /* CRC32 of the preceding 60 bytes */
 } hist_rec_t;
 

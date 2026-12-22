@@ -2,6 +2,7 @@
  * HTTP server (core 0): static UI (gzipped, embedded), public JSON API,
  * WebSocket live push, password-protected admin API and OTA upload.
  */
+#include "temp_logic.h"
 #include "web_server.h"
 #include <string.h>
 #include <stdlib.h>
@@ -192,7 +193,7 @@ static esp_err_t h_history(httpd_req_t *req)
     char buf[64];
     snprintf(buf, sizeof buf, "{\"res\":\"%s\",\"n\":%d,\"tariff\":%d", res_s, n, n ? recs[n - 1].tariff : 0);
     httpd_resp_send_chunk(req, buf, HTTPD_RESP_USE_STRLEN);
-    static const char *const cols[] = {"t", "wh", "hc", "l", "pa", "pm", "f", "tb", "tw", "tr"};
+    static const char *const cols[] = {"t", "wh", "hc", "l", "pa", "pm", "f", "tb", "tw", "tr", "te"};   /* te: tenths of a degree, null = none */
     char *line = malloc(2048);
     for (size_t c = 0; c < sizeof cols / sizeof cols[0] && line; c++) {
         size_t len = (size_t)snprintf(line, 2048, ",\"%s\":[", cols[c]);
@@ -211,7 +212,10 @@ static esp_err_t h_history(httpd_req_t *req)
             case 8: v = r->tempo_daw[1] * 10UL; break;
             case 9: v = r->tempo_daw[2] * 10UL; break;
             }
-            len += (size_t)snprintf(line + len, 2048 - len, i ? ",%lu" : "%lu", v);
+            int t10;
+            if (c < 10) len += (size_t)snprintf(line + len, 2048 - len, i ? ",%lu" : "%lu", v);
+            else if (temp_unpack(r->temp_min, &t10)) len += (size_t)snprintf(line + len, 2048 - len, i ? ",%d" : "%d", t10);
+            else len += (size_t)snprintf(line + len, 2048 - len, i ? ",null" : "null");
             if (len > 1900) {
                 httpd_resp_send_chunk(req, line, (ssize_t)len);
                 len = 0;
@@ -457,11 +461,18 @@ static esp_err_t h_diag(httpd_req_t *req)
     cJSON_AddStringToObject(o, "partition", esp_ota_get_running_partition()->label);
     cJSON_AddNumberToObject(o, "uptime_s", (double)(esp_timer_get_time() / 1000000));
     cJSON_AddNumberToObject(o, "reset_reason", esp_reset_reason());
+    cJSON_AddStringToObject(o, "board", CONFIG_APP_BOARD_NAME);
+#if CONFIG_APP_PLAQUE_V2
+    cJSON_AddNumberToObject(o, "plaque", 2);
+#else
+    cJSON_AddNumberToObject(o, "plaque", 1);
+#endif
     cJSON *pins = cJSON_AddObjectToObject(o, "pins");   /* for the wiring help */
     cJSON_AddNumberToObject(pins, "tic_rx", CONFIG_APP_TIC_RX_GPIO);
     cJSON_AddNumberToObject(pins, "led", CONFIG_APP_LED_GPIO);
     cJSON_AddNumberToObject(pins, "pulse", CONFIG_APP_PULSE_GPIO);
     cJSON_AddNumberToObject(pins, "tamper", CONFIG_APP_TAMPER_GPIO);
+    cJSON_AddNumberToObject(pins, "temp", CONFIG_APP_TEMP_GPIO);
     cJSON_AddNumberToObject(o, "heap_internal_free", heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(o, "heap_internal_min", heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     cJSON_AddNumberToObject(o, "psram_free", heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
@@ -486,6 +497,7 @@ static esp_err_t h_diag(httpd_req_t *req)
     cJSON *w = cJSON_AddObjectToObject(o, "water");
     cJSON_AddNumberToObject(w, "pulses_boot", st.pulses_boot);
     cJSON_AddNumberToObject(w, "rejected", st.pulses_rejected);
+    cJSON_AddNumberToObject(w, "temp_errors", st.temp_errors);
 
     cJSON *h = cJSON_AddArrayToObject(o, "history");
     static const char *const names[] = {"min", "hour", "day"};
@@ -823,7 +835,7 @@ static esp_err_t h_export(httpd_req_t *req)
     snprintf(disp, sizeof disp, "attachment; filename=\"esphome_%s_%s_%s.csv\"", RN[res], d0, d1);
     httpd_resp_set_hdr(req, "Content-Disposition", disp);
     httpd_resp_sendstr_chunk(req, "date;wh;wh_hc;eau_l;papp_moy_va;papp_max_va;iinst_max_a;index_linky_wh;index_eau_l;"
-                                 "tempo_bleu_wh;tempo_blanc_wh;tempo_rouge_wh\n");
+                                 "tempo_bleu_wh;tempo_blanc_wh;tempo_rouge_wh;temp_min_c\n");
     char *out = malloc(4096);
     size_t len = 0;
     for (int i = 0; i < n && out; i++) {
@@ -832,12 +844,15 @@ static esp_err_t h_export(httpd_req_t *req)
         localtime_r(&t, &tm);
         char d[24];
         strftime(d, sizeof d, res == HIST_DAY ? "%Y-%m-%d" : "%Y-%m-%d %H:%M", &tm);
-        len += (size_t)snprintf(out + len, 4096 - len, "%s;%lu;%lu;%lu;%u;%u;%u;%llu;%llu;%lu;%lu;%lu\n", d,
+        int t10;
+        char te[12] = "";
+        if (temp_unpack(recs[i].temp_min, &t10)) snprintf(te, sizeof te, "%.1f", t10 / 10.0);
+        len += (size_t)snprintf(out + len, 4096 - len, "%s;%lu;%lu;%lu;%u;%u;%u;%llu;%llu;%lu;%lu;%lu;%s\n", d,
                                 (unsigned long)recs[i].wh, (unsigned long)recs[i].wh_offpeak,
                                 (unsigned long)recs[i].water_l, recs[i].papp_avg, recs[i].papp_max,
                                 recs[i].iinst_max, (unsigned long long)recs[i].linky_total_wh,
                                 (unsigned long long)recs[i].water_index_l, recs[i].tempo_daw[0] * 10UL,
-                                recs[i].tempo_daw[1] * 10UL, recs[i].tempo_daw[2] * 10UL);
+                                recs[i].tempo_daw[1] * 10UL, recs[i].tempo_daw[2] * 10UL, te);
         if (len > 3900 || i == n - 1) {
             if (httpd_resp_send_chunk(req, out, (ssize_t)len) != ESP_OK) break;
             len = 0;

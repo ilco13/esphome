@@ -114,14 +114,14 @@ static void hmac_run(const hmac_ctx_t *h, const uint8_t *msg, size_t mlen, uint8
     sha256_final(&c, out);
 }
 
-void hmac_sha256(const uint8_t *key, size_t klen, const uint8_t *msg, size_t mlen, uint8_t out[32])
+void app_hmac_sha256(const uint8_t *key, size_t klen, const uint8_t *msg, size_t mlen, uint8_t out[32])
 {
     hmac_ctx_t h;
     hmac_setup(&h, key, klen);
     hmac_run(&h, msg, mlen, out);
 }
 
-void pbkdf2_sha256(const uint8_t *pw, size_t pwlen, const uint8_t *salt, size_t slen,
+void app_pbkdf2_sha256(const uint8_t *pw, size_t pwlen, const uint8_t *salt, size_t slen,
                    uint32_t iterations, uint8_t *out, size_t outlen)
 {
     hmac_ctx_t h;

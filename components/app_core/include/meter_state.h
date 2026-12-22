@@ -32,7 +32,15 @@ typedef struct {
     uint8_t leak;               /* LEAK_* bitmask (latched) */
     bool tamper;
 
-    /* bumped whenever an alarm state changes (leak, tamper, tic_lost) */
+    /* ---- pipe temperature (optional DS18B20) ---- */
+    bool temp_enabled;
+    bool temp_ok;               /* temp_c is recent */
+    bool temp_lost;             /* enabled, but silent for 3 min */
+    uint8_t frost;              /* FROST_* */
+    float temp_c;
+    uint32_t temp_errors;       /* failed readings since boot */
+
+    /* bumped whenever an alarm state changes (leak, tamper, tic_lost, frost, temp_lost) */
     uint32_t alarm_seq;
 } meter_state_t;
 

@@ -25,7 +25,7 @@ static void test_hmac_rfc4231(void)
     uint8_t key[20], d[32];
     char h[65];
     memset(key, 0x0b, sizeof key);
-    hmac_sha256(key, 20, (const uint8_t *)"Hi There", 8, d); hex(d, 32, h);
+    app_hmac_sha256(key, 20, (const uint8_t *)"Hi There", 8, d); hex(d, 32, h);
     CHECK(strcmp(h, "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7") == 0);
 }
 
@@ -33,9 +33,9 @@ static void test_pbkdf2(void)
 {
     uint8_t d[32];
     char h[65];
-    pbkdf2_sha256((const uint8_t *)"password", 8, (const uint8_t *)"salt", 4, 1, d, 32); hex(d, 32, h);
+    app_pbkdf2_sha256((const uint8_t *)"password", 8, (const uint8_t *)"salt", 4, 1, d, 32); hex(d, 32, h);
     CHECK(strcmp(h, "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b") == 0);
-    pbkdf2_sha256((const uint8_t *)"password", 8, (const uint8_t *)"salt", 4, 4096, d, 32); hex(d, 32, h);
+    app_pbkdf2_sha256((const uint8_t *)"password", 8, (const uint8_t *)"salt", 4, 4096, d, 32); hex(d, 32, h);
     CHECK(strcmp(h, "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a") == 0);
 }
 

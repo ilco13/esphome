@@ -1,0 +1,2 @@
+# Pins of the perfboard v2 (hardware/plaque_v2.svg), for either board. Build: tools/build.sh p4-v2 | s3-v2
+CONFIG_APP_PLAQUE_V2=y

@@ -2,7 +2,7 @@
 """Double-sided 10 x 24 perfboard (plated holes).
 
 Face 1: ESP32-P4-ETH on two 1x20 sockets, small parts underneath it.
-Face 2: EthTInfo shield and IZAR terminal.
+Face 2: EthTInfo shield, IZAR terminal and the optional DS18B20 (terminal J5, R3, R4).
 Coordinates are (column, row), always numbered as seen from face 1.
 Rows are drawn with the letters printed on the board, which differ per face:
 row 1 (USB end) is A on face 1 and X on face 2.
@@ -10,7 +10,7 @@ row 1 (USB end) is A on face 1 and X on face 2.
 import os
 
 COL = {'3V3': '#d32f2f', 'GND': '#222', 'TIC': '#1565c0', 'LED': '#8e24aa', 'PULSE': '#00897b', 'TAMPER': '#ef6c00',
-       'IMP': '#00897b', 'ALM': '#ef6c00'}
+       'IMP': '#00897b', 'ALM': '#ef6c00', 'DATA': '#ef6c00', '3VS': '#ad1457'}
 def box(x0, y0, x1, y1): return [(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)]
 def poly(pts, c, w, extra=''):
     return f'<polyline points="{" ".join(f"{x:.2f},{y:.2f}" for x, y in pts)}" fill="none" stroke="{c}" stroke-width="{w}" stroke-linecap="round" stroke-linejoin="round" {extra}/>'
@@ -32,17 +32,20 @@ pins = {}
 for k in range(20): pins[(2, k + 1)], pins[(9, k + 1)] = 'P4 ' + LEFT[k], 'P4 ' + RIGHT[k]
 for q, n in {(9, 5): '3V3', (9, 6): 'LED', (9, 7): 'TIC', (9, 8): 'GND', (9, 9): 'PULSE', (9, 13): 'GND'}.items():
     assert pins[q] == 'P4 ' + n; pins[q] = n
+assert pins[(9, 10)] == 'P4 IO23'; pins[(9, 10)] = 'DATA'
 J3 = {(7 - (n - 1) // 2, 9 if n % 2 else 8): n for n in range(1, 11)}      # shield, on face 2
 for q, n in J3.items(): pins[q] = {1: '3V3', 2: 'GND', 4: 'TIC', 10: 'LED'}.get(n, f'UEXT{n}')
 J4 = {(7, 24): 'IMP', (5, 24): 'GND'}                                      # screw terminal, on face 2, wires towards the RJ45 end
 PARTS = [('R2', '1k', (8, 12), 'PULSE', (8, 16), 'IMP'), ('R1', '2k2', (4, 12), '3V3', (4, 16), 'IMP'),
          ('C1', '100nF', (6, 11), 'PULSE', (6, 13), 'GND'), ('D1', '', (8, 19), 'IMP', (3, 19), 'GND'),
          ('D2', '', (5, 12), '3V3', (5, 16), 'IMP')]      # D1 + D2: plain silicon diodes, first pad = cathode (ring)
+J5 = {(3, 24): 'DATA', (1, 24): '3VS'}                                    # DS18B20 terminal, on face 2 (GND: J4)
+PARTS2 = [('R3', '2k2', (1, 12), 'DATA', (1, 16), '3V3'), ('R4', '100', (1, 18), '3V3', (1, 22), '3VS')]   # on face 2
 def add(q, n):
     assert q not in pins, q
     pins[q] = n
-for q, n in J4.items(): add(q, n)
-for _, _, a, na, b, nb in PARTS: add(a, na); add(b, nb)
+for q, n in (J4 | J5).items(): add(q, n)
+for _, _, a, na, b, nb in PARTS + PARTS2: add(a, na); add(b, nb)
 
 # (face, net, insulated, points)
 WIRES = [
@@ -56,7 +59,14 @@ WIRES = [
     (2, 'GND', 0, [(9, 13), (3, 13), (3, 21)]), (1, 'GND', 0, [(3, 21), (5, 21), (5, 24)]),
     (2, 'IMP', 0, [(4, 16), (8, 16), (8, 21)]), (1, 'IMP', 0, [(8, 21), (7, 21), (7, 24)]),
 ]
-VIAS = [(8, 5), (8, 6), (8, 7), (8, 8), (7, 10), (3, 21), (8, 21)]
+TEMP_WIRES = [                                                            # temperature sensor add-on
+    (2, 'DATA', 1, [(9, 10), (8.4, 10.5), (3, 10.5), (1, 10)]), (2, 'DATA', 0, [(1, 10), (1, 12)]),
+    (2, 'DATA', 1, [(1, 11), (2, 11.8), (2, 21), (3, 22)]), (1, 'DATA', 0, [(3, 22), (3, 24)]),
+    (2, '3V3', 1, [(4, 12), (2.6, 12.6), (2.6, 16.4), (1, 17)]), (2, '3V3', 0, [(1, 16), (1, 18)]),
+    (1, '3VS', 0, [(1, 22), (1, 24)]),
+]
+WIRES += TEMP_WIRES
+VIAS = [(8, 5), (8, 6), (8, 7), (8, 8), (7, 10), (3, 21), (8, 21), (3, 22)]
 
 def cells_of(ins, pts):
     if ins: return [pts[0], pts[-1]]
@@ -79,13 +89,13 @@ def check():
             link[find((f, q))] = find((f, cs[0]))
             # a wire cannot reach a pad that is hidden by a connector body on that face
             if f == 1 and q[0] in (2, 9): err.append(f'face 1: {net} under a P4 socket at {q}')
-            if f == 2 and (q in J3 or (q[1] >= 22 and 4 <= q[0] <= 8)): err.append(f'face 2: {net} under a connector at {q}')
+            if f == 2 and (q in J3 or (q[1] >= 22 and 4 <= q[0] <= 8) or (q[1] >= 23 and q[0] <= 3)): err.append(f'face 2: {net} under a connector at {q}')
     for q in list(pins) + VIAS: link[find((1, q))] = find((2, q))       # plated hole or wire through
     for q in VIAS:
         if own[1].get(q) != own[2].get(q): err.append(f'via {q}')
     for q in set(own[1]) & set(own[2]):                                 # plated holes join both faces
         if own[1][q] != own[2][q]: err.append(f'plated hole {q}: {own[1][q]} / {own[2][q]}')
-    for net in ('3V3', 'TIC', 'LED', 'PULSE', 'IMP', 'GND'):
+    for net in ('3V3', 'TIC', 'LED', 'PULSE', 'IMP', 'DATA', '3VS', 'GND'):
         g = {find((1, q)) for q, n in pins.items() if n == net}
         if len(g) != (2 if net == 'GND' else 1): err.append(f'{net}: {len(g)} groups')   # GND closes through the P4
     return err
@@ -116,6 +126,10 @@ def view(face):
             if ref == 'D1': o.append(f'<rect x="{cx+1.7}" y="{cy-h/2}" width=".7" height="{h}" fill="#222"/>')
             if ref == 'D2': o.append(f'<rect x="{cx-w/2}" y="{cy-2}" width="{w}" height=".7" fill="#222"/>')
     else:
+        for ref, val, a, _, b, _ in PARTS2:
+            cx, ya, yb = mx(X(a[0])), Y(a[1]), Y(b[1]); cy = (ya + yb) / 2
+            o.append(poly([(cx, ya), (cx, yb)], '#777', .5))
+            o.append(f'<rect x="{cx-1.2}" y="{cy-3.2}" width="2.4" height="6.4" rx=".6" fill="#e8d5b0" stroke="#e65100" stroke-width=".35"/>' + T(cx, cy - .2, ref, 1.2) + T(cx, cy + 1.3, val, 1))
         for ref, _, a, _, b, _ in PARTS:                # parts of face 1, seen through the board
             xa, ya, xb, yb = mx(X(a[0])), Y(a[1]), mx(X(b[0])), Y(b[1]); cx, cy = (xa+xb)/2, (ya+yb)/2
             w, h = {'R': (2.4, 6.4), 'C': (2.3, 3.8), 'D': (6, 2.6)}[ref[0]]
@@ -129,7 +143,11 @@ def view(face):
         o.append(f'<rect x="{mx(X(7))-1.27}" y="{Y(8)-1.27}" width="{5*G}" height="{2*G}" fill="#555" opacity=".3"/>')
         o.append(f'<rect x="{mx(X(7))-2.6}" y="{Y(24)-4.6}" width="{2*G+5.2}" height="9.6" fill="#9ccc9c" opacity=".9" stroke="#363" stroke-width=".2"/>')
         for q, n in J4.items(): o.append(T(mx(X(q[0])), Y(24) - 2.3, n, 1.4))
-        o.append(T(W/2, Y(24) + 3.6, 'IZAR (bornier à vis)', 1.1))
+        o.append(f'<rect x="{mx(X(3))-1.55}" y="{Y(24)-3.8}" width="8.2" height="7.8" fill="#ffd9a8" opacity=".9" stroke="#e65100" stroke-width=".3"/>')
+        for q, n in J5.items(): o.append(T(mx(X(q[0])), Y(24) - 2.3, n, 1.3))
+        o.append(T(mx(X(6)), Y(24) + 3.6, 'IZAR', 1.1) + T(mx(X(2)), Y(24) + 3.6, 'SONDE', 1.1))
+    for w in TEMP_WIRES:                                # highlight: added after the first build
+        if w[0] == face: o.append(poly([(mx(X(c)), Y(r)) for c, r in w[3]], '#ffee58', 2.1, 'opacity=".9"'))
     for f, n, ins, p in WIRES:
         if f == face: o.append(poly([(mx(X(c)), Y(r)) for c, r in p], COL['PULSE' if n == 'IMP' else n], .55 if ins else .9, 'stroke-dasharray="1.1 .9"' if ins else 'opacity=".85"'))
     for q, n in pins.items():
@@ -144,8 +162,8 @@ def view(face):
 if __name__ == '__main__':
     e = check()
     if e: raise SystemExit('\n'.join(e))
-    leg = T(0, 81.5, 'Trait plein : fil nu. Pointillé : fil isolé. Rond blanc cerclé : le fil traverse la plaque. Gris : au dos.', 1.4, '#222', 'start')
-    for i, (n, t) in enumerate((('3V3', '3V3'), ('GND', 'GND'), ('TIC', 'TIC'), ('PULSE', 'impulsion'), ('LED', 'LED RGB'))): leg += T(i * 12, 84.2, t, 1.7, COL[n], 'start')
+    leg = T(0, 81.5, 'Surligné jaune : ajout de la sonde. Plein : fil nu. Pointillé : isolé. Rond blanc : traverse la plaque. Gris : au dos.', 1.3, '#222', 'start')
+    for i, (n, t) in enumerate((('3V3', '3V3'), ('GND', 'GND'), ('TIC', 'TIC'), ('PULSE', 'impulsion'), ('LED', 'LED RGB'), ('DATA', 'DATA'), ('3VS', '3V3 sonde'))): leg += T(i * 10.5 + (2 if i > 3 else 0), 84.2, t, 1.7, COL[n], 'start')
     open(os.path.join(OUT, 'plaque_10x24_double_face.svg'), 'w').write(
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-5 -9 83 95" width="1162" height="1330"><rect x="-5" y="-9" width="83" height="95" fill="#fff"/>'
         f'{view(1)}<g transform="translate(40 0)">{view(2)}</g>{leg}</svg>')
