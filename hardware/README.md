@@ -167,7 +167,7 @@ plaques v1 et v2 conviennent toutes les deux, sans modification. Seul le firmwar
 ## Impression
 
 PETG ou ASA conseillé (chaleur du tableau), couche 0,2 mm, 3 périmètres. Les STL sont déjà orientés. Boîtier au format
-disjoncteur : 54 × 90 mm (3 modules), 37,5 mm du rail à l'épaulement, nez de 53 × 44,6 mm qui traverse le plastron.
+disjoncteur : 54 × 90 mm (3 modules), 37,5 mm du rail à l'épaulement, nez de 54 × 44,6 mm qui traverse le plastron.
 
 | Pièce | Rôle | Supports |
 |---|---|---|

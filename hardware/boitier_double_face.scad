@@ -14,7 +14,6 @@ bloc5 = plaque == 2;    // un seul bornier de 5 plots au pas de 5,08 (3 IZAR + 2
 /* ---- mesures ---- */
 prof  = 65;             // du rail à la façade du nez ; à régler sur celle des disjoncteurs voisins
 nez_h = 44.6;           // hauteur du nez (découpe du plastron : 45 mm au moins)
-nez_l = 53;             // largeur du nez (3 modules = 54 mm, moins le jeu)
 pcb   = [30.2, 70.2, 1.6];
 poe_h = 17.8;           // point le plus haut du module PoE au-dessus de la carte (estimé sur photo : 17,6)
 shield_h = 4.3;         // point le plus haut du shield, à partir de 12,6 mm de la plaque (estimé sur photo : 4,1)
@@ -22,7 +21,7 @@ d_cable = 7;            // passages des câbles Linky et IZAR
 jeu_v = .5;             // jeu autour du verrou imprimé en place ; 0,6 s'il reste collé
 /* ----------------- */
 
-L = 54; e = 1.8; ep = 2; P = 6;              // P : épaisseur du dos
+L = 54; nez_l = L; e = 1.8; ep = 2; P = 6;              // P : épaisseur du dos
 s3_h = 14.5;                                 // S3 : la prise Ethernet dépasse la plaque (plan Waveshare)
 Hb = 90;                                     // hauteur extérieure
 y_bas = 11.9; cale_h = 4.7; y_haut = y_bas + pcb[1] + cale_h + .2;    // butées de l'ensemble plaque + cale
@@ -97,10 +96,14 @@ module coque() {
 /* ---- dos : fond, crochet de rail DIN 35 mm et verrou à ressort, imprimés d'un bloc ----
    z = 0 : contre la coque et contre le plateau, z = 6 : face du rail */
 cx = 34.5; lx = 16; tv = 3;                  // verrou : axe (à côté de la plaque), largeur, épaisseur
+lame = 1.6; res_h = 5;                       // ressort : épaisseur et hauteur des lames ; plus épais = plus dur, mais plus cassant
+res_x = [cx - lx/2, L - 3.8];                // lames plus longues que le verrou n'est large : elles plient moins
+pre = 1.2;                                   // le crochet est imprimé 1,2 mm trop haut : le ressort serre le rail (0,9 mm)
 // profil en queue d'aronde : le verrou ne peut pas sortir vers l'intérieur ; m = marge de chaque côté
 module queue(y0, y1, m, h, b = 0) translate([cx, y1, 0]) rotate([90, 0, 0]) linear_extrude(y1 - y0)
   polygon([[-lx/2 - m, -b], [lx/2 + m, -b], [lx/2 + m, 0], [lx/2 + m + 1, 1], [lx/2 + m + 1, h], [-lx/2 - m - 1, h], [-lx/2 - m - 1, 1], [-lx/2 - m, 0]]);
-module verrou() translate([0, yc + .6, 0]) { // +0,6 : précontrainte du ressort une fois sur le rail
+module verrou() {
+  translate([0, yc + pre, 0]) {
   difference() {
     queue(-47.8, -11, 0, tv);                // dépasse de 4 mm sous le boîtier
     translate([cx - 3.5, -46.3, -1]) cube([7, 1.6, 9]);      // prise du tournevis
@@ -108,9 +111,12 @@ module verrou() translate([0, yc + .6, 0]) { // +0,6 : précontrainte du ressort
   // crochet mobile : lèvre de 2,2 mm, rampe d'encliquetage
   translate([cx - lx/2, -17.7, tv - .01]) rotate([90, 0, 90]) linear_extrude(lx)
     polygon([[0, 0], [-6, 0], [-6, P - tv + 1.6], [0, P - tv + 5.4], [2.2, P - tv + 3.6], [0, P - tv + 1.4]]);
-  // ressort (lames de 1 mm), soudé au dos en haut
-  for (i = [0 : 3]) translate([cx - lx/2, -8 + i * 4.8, 0]) cube([lx, 1, tv]);
-  for (i = [0 : 4]) translate([i % 2 ? cx + lx/2 - 2 : cx - lx/2, -12.8 + i * 4.8, 0]) cube([2, 5.8, tv]);
+  }
+  // ressort, soudé au dos en haut ; angles rentrants arrondis, c'est là qu'il casserait
+  translate([0, yc, 0]) linear_extrude(res_h) offset(r = -1) offset(r = 1) {
+    for (i = [0 : 3]) translate([res_x[0], -6.5 + i * 4.8]) square([res_x[1] - res_x[0], lame]);
+    for (i = [0 : 4]) translate([i % 2 ? res_x[1] - 3 : res_x[0], i ? -11.3 + i * 4.8 : -12]) square([3, i == 4 ? 5.2 : i ? 4.8 + lame : 5.5 + lame]);
+  }
 }
 module dos_fixe() {
   difference() {
@@ -123,7 +129,7 @@ module dos_fixe() {
     translate([x2 - .15, y_bas - .2, -1]) cube([pcb[2] + .3, y_haut - y_bas + .4, 1 - fond + .2]);   // rainure : plaque et cale
     for (y = [y_bas, y_haut - 11]) translate([x2 - 10.5, y, -1]) cube([10.6, 11, 1.6]);        // place du bloc de 5 plots
     queue(-1, yc - 9, jeu_v, P + 1, 1);
-    translate([cx - lx/2 - jeu_v, yc - 10, -1]) cube([lx + 2*jeu_v, 21.5, P + 2]);
+    translate([res_x[0] - jeu_v, yc - 10, -1]) cube([res_x[1] - res_x[0] + 2*jeu_v, 21.5, P + 2]);
     for (p = vis) translate([p[0], p[1], 0]) {
       translate([0, 0, -1]) cylinder(d = 3.4, h = P);
       translate([0, 0, .4]) cylinder(d1 = 3.4, d2 = 6.6, h = 1.6);
