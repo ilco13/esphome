@@ -24,5 +24,15 @@ bool io_guard_before(io_guard_t *g, int fd, int64_t now_us);
 /* After it; n: bytes transferred, or <= 0. */
 void io_guard_after(io_guard_t *g, int64_t before_us, int64_t now_us, int n);
 
+/* Requests allowed per client address: a burst, then a steady rate. Opening the
+ * dashboard takes about 50 units, so normal use never gets near the limit. */
+#define RATE_CLIENTS   16
+#define RATE_BURST     120
+#define RATE_PER_S     10
+typedef struct { uint8_t addr[16]; int64_t last_us; int32_t milli; } rate_client_t;
+typedef struct { rate_client_t c[RATE_CLIENTS]; } rate_table_t;
+/* Takes cost units; false (nothing taken) if the client has used up its share. */
+bool rate_take(rate_table_t *t, const uint8_t addr[16], int cost, int64_t now_us);
+
 /* "Origin" header of a browser against "Host": same site only. */
 bool web_same_origin(const char *origin, const char *host);

@@ -45,7 +45,9 @@ CONFIG_HTTPD_MAX_URI_LEN=512
 # --- LWIP / SNTP -------------------------------------------------------------
 CONFIG_LWIP_LOCAL_HOSTNAME="linky-eau"
 CONFIG_LWIP_SNTP_MAX_SERVERS=2
-CONFIG_LWIP_MAX_SOCKETS=16
+# 12 web clients + 3 internal to the server + MQTT, SNTP, mDNS
+CONFIG_LWIP_MAX_SOCKETS=20
+CONFIG_LWIP_MAX_ACTIVE_TCP=20
 
 # --- Logging -----------------------------------------------------------------
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y

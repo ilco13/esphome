@@ -64,6 +64,28 @@ void run_guard_tests(void)
     CHECK(io_guard_before(&g, 5, t + 5 * S));
     CHECK(io_guard_before(&g, 6, t + 5 * S));
 
+    /* flood from one address: burst then 10/s, without any effect on another one */
+    static rate_table_t r;
+    uint8_t bad[16] = {1}, good[16] = {2};
+    int passed = 0;
+    bool good_ok = true;
+    for (int i = 0; i < 10000; i++) {               /* 1000 requests/s during 10 s */
+        int64_t x = S + i * 1000LL;
+        passed += rate_take(&r, bad, 1, x);
+        if (i % 1000 == 0) good_ok = good_ok && rate_take(&r, good, 10, x);
+    }
+    CHECK(passed >= 218 && passed <= 220);
+    CHECK(good_ok);
+    /* dashboard opened twice in a row, then the admin page left open for an hour */
+    uint8_t user[16] = {3};
+    bool user_ok = true;
+    int64_t x = 100 * S;
+    for (int i = 0; i < 2; i++, x += S) user_ok = user_ok && rate_take(&r, user, 55, x);
+    for (int i = 0; i < 3600; i++, x += S) user_ok = user_ok && rate_take(&r, user, 3, x);
+    CHECK(user_ok);
+    /* more addresses than slots: the least recent one is replaced */
+    for (int i = 10; i < 60; i++) { uint8_t a[16] = {(uint8_t)i}; CHECK(rate_take(&r, a, 1, x + i)); }
+
     CHECK(web_same_origin("http://192.168.1.114", "192.168.1.114"));
     CHECK(web_same_origin("http://Linky-Eau.local:8080", "linky-eau.local:8080"));
     CHECK(!web_same_origin("http://evil.example", "192.168.1.114"));

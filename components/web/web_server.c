@@ -69,8 +69,69 @@ static int guarded_send(httpd_handle_t hd, int fd, const char *buf, size_t len, 
     return res;
 }
 
+/* ------------------------------------------------------------ share per client */
+
+#define MAX_CLIENTS       12
+#define MAX_PER_ADDRESS   8       /* a browser: 6 connections + live data of open tabs */
+static rate_table_t s_rate;
+
+static bool peer_addr(int fd, uint8_t addr[16])
+{
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof ss;
+    memset(addr, 0, 16);
+    if (getpeername(fd, (struct sockaddr *)&ss, &len) != 0) return false;
+    if (ss.ss_family == AF_INET6) memcpy(addr, &((struct sockaddr_in6 *)&ss)->sin6_addr, 16);
+    else memcpy(addr, &((struct sockaddr_in *)&ss)->sin_addr, 4);
+    return true;
+}
+
+static bool client_take(int fd, int cost)
+{
+    uint8_t a[16];
+    return peer_addr(fd, a) && rate_take(&s_rate, a, cost, esp_timer_get_time());
+}
+
+static bool too_many_connections(httpd_handle_t hd, int fd)
+{
+    uint8_t a[16], b[16];
+    int fds[CONFIG_LWIP_MAX_SOCKETS], same = 0;
+    size_t n = sizeof fds / sizeof fds[0];
+    if (!peer_addr(fd, a) || httpd_get_client_list(hd, &n, fds) != ESP_OK) return false;
+    for (size_t i = 0; i < n; i++) same += peer_addr(fds[i], b) && memcmp(a, b, 16) == 0;   /* fd included */
+    return same > MAX_PER_ADDRESS;
+}
+
+/* Every route goes through here. */
+typedef struct {
+    const char *uri;
+    httpd_method_t method;
+    esp_err_t (*handler)(httpd_req_t *);
+    int cost;           /* 0: 1 unit */
+    void *ctx;
+    bool ws;
+} route_t;
+
+static esp_err_t send_error(httpd_req_t *req, const char *status, const char *msg);
+
+static esp_err_t h_dispatch(httpd_req_t *req)
+{
+    const route_t *r = req->user_ctx;
+    if (!client_take(httpd_req_to_sockfd(req), r->cost ? r->cost : 1)) {
+        if (!r->ws) {
+            httpd_resp_set_hdr(req, "Retry-After", "2");
+            send_error(req, "429 Too Many Requests", "trop de requêtes, réessayez dans quelques secondes");
+        }
+        return ESP_FAIL;        /* closes the connection */
+    }
+    req->user_ctx = r->ctx;
+    return r->handler(req);
+}
+
 static esp_err_t on_open(httpd_handle_t hd, int fd)
 {
+    /* shutdown, not an error: the server then closes the socket itself, once */
+    if (too_many_connections(hd, fd) || !client_take(fd, 1)) shutdown(fd, SHUT_RDWR);
     if (s_rx.fd == fd) io_guard_reset(&s_rx, fd);
     if (s_tx.fd == fd) io_guard_reset(&s_tx, fd);
     httpd_sess_set_recv_override(hd, fd, guarded_recv);
@@ -1008,6 +1069,7 @@ static esp_err_t h_export(httpd_req_t *req)
 static esp_err_t ws_check_origin(httpd_req_t *req)
 {
     char origin[128], host[112];
+    if (!client_take(httpd_req_to_sockfd(req), 1)) return ESP_FAIL;
     if (httpd_req_get_hdr_value_len(req, "Origin") == 0) return ESP_OK;     /* not a browser */
     if (httpd_req_get_hdr_value_str(req, "Origin", origin, sizeof origin) == ESP_OK &&
         httpd_req_get_hdr_value_str(req, "Host", host, sizeof host) == ESP_OK &&
@@ -1082,6 +1144,13 @@ static void ws_push_task(void *arg)
 
 /* ------------------------------------------------------------ start */
 
+static void add_route(const route_t *r)
+{
+    httpd_uri_t u = {.uri = r->uri, .method = r->method, .handler = h_dispatch, .user_ctx = (void *)r,
+                     .is_websocket = r->ws, .ws_pre_handshake_cb = r->ws ? ws_check_origin : NULL};
+    ESP_ERROR_CHECK(httpd_register_uri_handler(s_server, &u));
+}
+
 esp_err_t web_server_start(void)
 {
     ESP_ERROR_CHECK(auth_init());
@@ -1090,7 +1159,7 @@ esp_err_t web_server_start(void)
     cfg.task_priority = 5;
     cfg.stack_size = 8192;
     cfg.max_uri_handlers = 56;
-    cfg.max_open_sockets = 7;
+    cfg.max_open_sockets = MAX_CLIENTS;
     cfg.lru_purge_enable = true;
     cfg.recv_wait_timeout = 5;
     cfg.send_wait_timeout = 5;
@@ -1099,13 +1168,14 @@ esp_err_t web_server_start(void)
     if (err != ESP_OK) return err;
 
     for (size_t i = 0; i < sizeof ASSETS / sizeof ASSETS[0]; i++) {
-        httpd_uri_t u = {.uri = ASSETS[i].uri, .method = HTTP_GET, .handler = h_static, .user_ctx = (void *)&ASSETS[i]};
-        httpd_register_uri_handler(s_server, &u);
+        static route_t files[sizeof ASSETS / sizeof ASSETS[0]];
+        files[i] = (route_t){.uri = ASSETS[i].uri, .method = HTTP_GET, .handler = h_static, .ctx = (void *)&ASSETS[i]};
+        add_route(&files[i]);
     }
-    const httpd_uri_t routes[] = {
+    static const route_t routes[] = {
         {.uri = "/api/live", .method = HTTP_GET, .handler = h_live},
-        {.uri = "/api/history", .method = HTTP_GET, .handler = h_history},
-        {.uri = "/api/login", .method = HTTP_POST, .handler = h_login},
+        {.uri = "/api/history", .method = HTTP_GET, .handler = h_history, .cost = 10},
+        {.uri = "/api/login", .method = HTTP_POST, .handler = h_login, .cost = 10},
         {.uri = "/api/logout", .method = HTTP_POST, .handler = h_logout},
         {.uri = "/api/session", .method = HTTP_GET, .handler = h_session},
         {.uri = "/api/admin/password", .method = HTTP_POST, .handler = h_password},
@@ -1132,10 +1202,10 @@ esp_err_t web_server_start(void)
         {.uri = "/api/admin/crash/clear", .method = HTTP_POST, .handler = h_crash_clear},
         {.uri = "/api/admin/backup", .method = HTTP_GET, .handler = h_backup},
         {.uri = "/api/admin/restore", .method = HTTP_POST, .handler = h_restore},
-        {.uri = "/ws", .method = HTTP_GET, .handler = h_ws, .is_websocket = true, .ws_pre_handshake_cb = ws_check_origin},
+        {.uri = "/ws", .method = HTTP_GET, .handler = h_ws, .ws = true},
     };
     for (size_t i = 0; i < sizeof routes / sizeof routes[0]; i++) {
-        httpd_register_uri_handler(s_server, &routes[i]);
+        add_route(&routes[i]);
     }
     xTaskCreatePinnedToCore(ws_push_task, "ws_push", 4096, NULL, 4, NULL, 0);
     sysinfo_start();

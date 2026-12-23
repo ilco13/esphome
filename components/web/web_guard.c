@@ -36,6 +36,30 @@ void io_guard_after(io_guard_t *g, int64_t before, int64_t now, int n)
     }
 }
 
+bool rate_take(rate_table_t *t, const uint8_t addr[16], int cost, int64_t now)
+{
+    rate_client_t *c = NULL, *oldest = &t->c[0];
+    for (int i = 0; i < RATE_CLIENTS && !c; i++) {
+        if (t->c[i].last_us && memcmp(t->c[i].addr, addr, 16) == 0) c = &t->c[i];
+        else if (t->c[i].last_us < oldest->last_us) oldest = &t->c[i];
+    }
+    if (!c) {
+        c = oldest;
+        memcpy(c->addr, addr, 16);
+        c->milli = RATE_BURST * 1000;
+        c->last_us = now;
+    }
+    int64_t gain = (now - c->last_us) * RATE_PER_S / 1000;
+    if (gain > 0) {             /* else keep last_us: the fraction is not lost */
+        int64_t m = c->milli + gain;
+        c->milli = m > RATE_BURST * 1000 ? RATE_BURST * 1000 : (int32_t)m;
+        c->last_us = now;
+    }
+    if (c->milli < cost * 1000) return false;
+    c->milli -= cost * 1000;
+    return true;
+}
+
 bool web_same_origin(const char *origin, const char *host)
 {
     const char *p = strstr(origin, "://");
