@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Perfboard layout v2, designed from scratch (10 x 24 plated holes, two faces). v1: gen_double_face.py.
 
-Compared with v1 both terminals are one column further left on face 2:
-the enclosure body is stl/double_face/corps_plaque_v2.stl, the other printed parts are the same. All small parts are on face 1, under the P4.
+The IZAR and the sensor share one 5-way terminal block, 5.08 mm pitch (3 + 2 clipped together), in every other hole:
+the printed enclosure is the same for both boards. All small parts are on face 1, under the P4
+except C1, beside it, next to its two header pins.
 Holes are (column, row) as seen from face 1. A plated hole belongs to one net on both faces, and a bare wire
 touches every hole it runs over; only component bodies may cross another net. No insulated wire is needed.
 Most links are the component legs themselves, folded on face 2 (FOLDS); WIRES are the few links left.
@@ -16,7 +17,7 @@ import os
 G, NC, NR, W, H = 2.54, 10, 24, 30.2, 70.2
 X = lambda c: (W - 9 * G) / 2 + (c - 1) * G
 Y = lambda r: (H - 23 * G) / 2 + (r - 1) * G
-name = lambda f, q: (chr(64 + q[1]) if f == 1 else chr(89 - q[1])) + str(q[0])
+name = lambda f, q: chr(64 + q[0]) + str(q[1])      # columns A-J, rows 1-24; same name on both faces
 COL = {'3V3': '#d32f2f', 'GND': '#222222', 'TIC': '#1565c0', 'LED': '#8e24aa', 'PULSE': '#00897b', 'IMP': '#6d9b1f',
        'DATA': '#ef6c00', '3VS': '#d81b78', 'LINE': '#ef6c00'}
 LABEL = {'3V3': '3V3', 'GND': 'GND', 'TIC': 'TIC', 'LED': 'LED RGB', 'PULSE': 'impulsion filtrée', 'IMP': 'impulsion IZAR',
@@ -30,33 +31,33 @@ BOARD = 'P4'
 P4 = {(c, k + 1): n for c, l in ((2, LEFT), (9, RIGHT)) for k, n in enumerate(l)}
 S3 = {(c, k + 1): n for c, l in ((2, S3_LEFT), (9, S3_RIGHT)) for k, n in enumerate(l)}
 S3_RESERVED = {'IO0', 'IO3', 'IO45', 'IO46', 'IO19', 'IO20', 'IO43', 'IO44'} | {f'IO{n}' for n in range(33, 38)}
-USED = {(9, 5): '3V3', (9, 3): 'GND', (2, 4): 'TIC', (2, 5): 'LED', (9, 16): 'PULSE', (9, 18): 'GND', (2, 10): 'DATA', (2, 8): 'GND'}
+USED = {(9, 5): '3V3', (9, 3): 'GND', (2, 4): 'TIC', (2, 5): 'LED', (9, 16): 'PULSE', (9, 18): 'GND', (2, 10): 'DATA', (9, 13): 'GND'}
 J3 = {(7 - (n - 1) // 2, 9 if n % 2 else 8): n for n in range(1, 11)}
 SHIELD = {1: '3V3', 2: 'GND', 4: 'TIC', 10: 'LED'}
-TERM = {(8, 24): 'GND', (7, 24): 'GND', (6, 24): 'IMP', (4, 24): '3VS', (2, 24): 'LINE'}
+TERM = {(10, 24): 'GND', (8, 24): 'GND', (6, 24): 'IMP', (4, 24): '3VS', (2, 24): 'LINE'}
 # ref, value, first hole, net, second hole, net (diodes: first hole = ring)
 PARTS = [('R1', '2,2 kΩ', (4, 10), 'IMP', (8, 10), '3V3'), ('D2', '1N4148', (8, 11), '3V3', (4, 11), 'IMP'),
-         ('R2', '1 kΩ', (4, 16), 'IMP', (8, 16), 'PULSE'), ('C1', '100 nF', (8, 17), 'PULSE', (8, 19), 'GND'),
-         ('D1', '1N4148', (5, 20), 'IMP', (8, 20), 'GND'),
-         ('R3', '2,2 kΩ', (3, 12), 'DATA', (8, 12), '3V3'), ('R4', '100 Ω', (3, 14), '3VS', (8, 14), '3V3'),
-         ('R5', '100 Ω', (1, 16), 'DATA', (1, 20), 'LINE'), ('D3', '1N4148', (1, 12), 'DATA', (1, 8), 'GND'),
-         ('D4', '1N4148', (8, 13), '3V3', (3, 13), 'DATA')]
+         ('R2', '1 kΩ', (7, 20), 'IMP', (7, 16), 'PULSE'), ('C1', '100 nF', (10, 16), 'PULSE', (10, 18), 'GND'),
+         ('D1', '1N4148', (5, 21), 'IMP', (8, 21), 'GND'),
+         ('R3', '2,2 kΩ', (3, 12), 'DATA', (8, 12), '3V3'), ('R4', '100 Ω', (4, 15), '3VS', (8, 15), '3V3'),
+         ('R5', '100 Ω', (3, 16), 'DATA', (3, 20), 'LINE'), ('D3', '1N4148', (5, 13), 'DATA', (8, 13), 'GND'),
+         ('D4', '1N4148', (8, 14), '3V3', (3, 14), 'DATA')]
 PROT = {'R4', 'R5', 'D3', 'D4'}           # optional protection: leave the diodes out, replace the resistors by a wire
 SENSOR = {'R3'} | PROT
 # folded legs: part, net, runs (face, points) from the hole of the leg; a second run comes back through the last hole
-FOLDS = [('R1', '3V3', [(2, [(8, 10), (8, 5), (9, 5)])]), ('R1', 'IMP', [(2, [(4, 10), (4, 11), (5, 11), (5, 16)])]),
-         ('D2', '3V3', [(2, [(8, 11), (8, 10)])]), ('D2', 'IMP', [(2, [(4, 11), (5, 11)])]),
-         ('R2', 'PULSE', [(2, [(8, 16), (9, 16)])]), ('R2', 'IMP', [(2, [(4, 16), (5, 16), (5, 20)])]),
-         ('C1', 'PULSE', [(2, [(8, 17), (8, 16)])]), ('C1', 'GND', [(2, [(8, 19), (8, 22)]), (1, [(8, 22), (8, 24)])]),
-         ('D1', 'GND', [(2, [(8, 20), (8, 18), (9, 18)])]), ('D1', 'IMP', [(2, [(5, 20), (5, 22), (6, 22)]), (1, [(6, 22), (6, 24)])]),
+FOLDS = [('R1', '3V3', [(2, [(8, 10), (8, 5), (9, 5)])]), ('R1', 'IMP', [(2, [(4, 10), (4, 11)])]),
+         ('D2', '3V3', [(2, [(8, 11), (8, 10)])]), ('D2', 'IMP', [(2, [(4, 11), (6, 11), (6, 16)])]),
+         ('R2', 'PULSE', [(2, [(7, 16), (9, 16)])]), ('R2', 'IMP', [(2, [(7, 20), (7, 21), (6, 21), (6, 16)])]),
+         ('C1', 'PULSE', [(2, [(10, 16), (9, 16)])]), ('C1', 'GND', [(2, [(10, 18), (10, 22)]), (1, [(10, 22), (10, 24)])]),
+         ('D1', 'GND', [(2, [(8, 21), (8, 18), (10, 18)])]), ('D1', 'IMP', [(2, [(5, 21), (6, 21), (6, 22)]), (1, [(6, 22), (6, 24)])]),
          ('R3', '3V3', [(2, [(8, 12), (8, 11)])]), ('R3', 'DATA', [(2, [(3, 12), (3, 10), (2, 10)])]),
-         ('R4', '3V3', [(2, [(8, 14), (8, 12)])]),
-         ('R5', 'DATA', [(2, [(1, 16), (1, 10), (2, 10)])]), ('R5', 'LINE', [(2, [(1, 20), (1, 22)]), (1, [(1, 22), (1, 24), (2, 24)])]),
-         ('D3', 'GND', [(2, [(1, 8), (2, 8)])]),
-         ('D4', '3V3', [(2, [(8, 13), (8, 12)])]), ('D4', 'DATA', [(2, [(3, 13), (3, 12)])])]
+         ('R4', '3V3', [(2, [(8, 15), (7, 15), (7, 12), (8, 12)])]),
+         ('R5', 'DATA', [(2, [(3, 16), (3, 12)])]), ('R5', 'LINE', [(2, [(3, 20), (3, 22)]), (1, [(3, 22), (3, 24), (2, 24)])]),
+         ('D3', 'DATA', [(2, [(5, 13), (3, 13)])]), ('D3', 'GND', [(2, [(8, 13), (9, 13)])]),
+         ('D4', '3V3', [(2, [(8, 14), (7, 14)])]), ('D4', 'DATA', [(2, [(3, 14), (3, 13)])])]
 WIRES = [(1, '3V3', [(1, [(8, 9), (7, 9)])]), (2, 'GND', [(2, [(9, 3), (7, 3)]), (1, [(7, 3), (7, 8)])]),
          (3, 'TIC', [(2, [(2, 4), (6, 4)]), (1, [(6, 4), (6, 8)])]), (4, 'LED', [(2, [(2, 5), (3, 5)]), (1, [(3, 5), (3, 8)])]),
-         (5, 'GND', [(1, [(8, 24), (7, 24)])]), (6, '3VS', [(1, [(3, 14), (3, 24), (4, 24)])])]
+         (5, 'GND', [(1, [(8, 24), (10, 24)])]), (6, '3VS', [(1, [(4, 15), (4, 24)])])]
 SENSOR_W = {6}
 LEG = 25                                  # usable leg length, mm
 RUNS = [(n, f, net, pts) for n, net, runs in FOLDS + WIRES for f, pts in runs]
@@ -164,17 +165,17 @@ def view(f):
     for x in (4, 26.2):
         for y in (2.1, 68.1): o.append(f'<circle cx="{x}" cy="{y}" r="1.6" fill="#fff" stroke="#b9a98a" stroke-width=".25"/>')
     for c in range(1, NC + 1):
-        for y in (-1, H + 1.9): o.append(T(m(X(c)), y, c, 1.4, '#666'))
+        for y in (-1, H + 1.9): o.append(T(m(X(c)), y, chr(64 + c), 1.4, '#666'))
         for r in range(1, NR + 1): o.append(f'<circle cx="{m(X(c)):.2f}" cy="{Y(r):.2f}" r=".5" fill="#fff" stroke="#cbbd9f" stroke-width=".15"/>')
     for r in range(1, NR + 1):
-        for x in (-1.6, W + 1.6): o.append(T(x, Y(r) + .5, name(f, (1, r))[0], 1.4, '#666'))
+        for x in (-1.6, W + 1.6): o.append(T(x, Y(r) + .5, r, 1.4, '#666'))
     if f == 1:
         for c, t in ((2, 'J1'), (9, 'J2')): o.append(R(X(c) - 1.25, Y(1) - 1.27, X(c) + 1.25, Y(20) + 1.27, '#777', e='opacity=".28"') + T(X(c), Y(1) - 1.7, t, 1.2, '#555'))
     else:
         o.append(R(m(X(7)) - 1.27, Y(8) - 1.27, m(X(3)) + 1.27, Y(9) + 1.27, '#777', e='opacity=".28"') + T(m(X(5)), Y(8.5) + .4, 'J3 (shield)', 1.0, '#333'))
         o.append(R(m(X(9.05)), Y(2) - 1.04, m(X(1.7)), Y(9) + 1.4, 'none', '#1565c0', .2, 'stroke-dasharray=".8 .6"') + T(m(X(5)), Y(6) + .2, 'shield EthTInfo par-dessus', 1.0, '#1565c0') + T(m(X(5)), Y(6) + 1.9, 'bornier Linky vers le haut', 1.1, '#1565c0'))
-        for a, b, t in ((8, 6, 'J4 IZAR'), (4, 2, 'J5 SONDE')):
-            o.append(R(m(X(a)) - 1.7, Y(24) - 4, m(X(b)) + 1.7, Y(24) + 4.4, '#d7ead0' if a == 8 else '#ffe3c2', '#777', .2))
+        for a, b, t in ((10, 6, 'J4 IZAR'), (4, 2, 'J5 SONDE')):
+            o.append(R(m(X(a)) - 2.54, Y(24) - 4, m(X(b)) + 2.54, Y(24) + 4.4, '#d7ead0' if a == 10 else '#ffe3c2', '#777', .2))
             o.append(T((m(X(a)) + m(X(b))) / 2, Y(24) + 3.6, t, 1.15))
     show = [w for w in RUNS if w[1] == f]
     for n, _, net, pts in show:
@@ -185,8 +186,7 @@ def view(f):
         if f == 1:
             o.append(L([P(p[2]), P(p[4])], '#8a8a8a', .4))
             o.append(R(x0, y0, x1, y1, {'R': '#ecd9b0', 'C': '#ffcf7d', 'D': '#d9d9d9'}[p[0][0]], '#ef6c00' if p[0] in PROT else '#444', .3 if p[0] in PROT else .18, 'rx=".5"' + (' stroke-dasharray=".7 .5"' if p[0] in PROT else '')))
-            if p[0] == 'D3': o.append(R(x0, y1 - 1, x1, y1 - .4, '#111'))
-            elif p[0][0] == 'D': o.append(R(x1 - 1, y0, x1 - .4, y1, '#111') if p[2][0] > p[4][0] else R(x0 + .4, y0, x0 + 1, y1, '#111'))
+            if p[0][0] == 'D': o.append(R(x1 - 1, y0, x1 - .4, y1, '#111') if p[2][0] > p[4][0] else R(x0 + .4, y0, x0 + 1, y1, '#111'))
             rot = f'transform="rotate(-90 {cx:.2f} {cy:.2f})"' if y1 - y0 > x1 - x0 else ''
             o.append(T(cx, cy + .4, p[0] + ('' if p[0][0] in 'CD' else ' ' + p[1].replace(' kΩ', 'k').replace(' Ω', 'Ω')), 1.15, e=rot))
     dot = lambda q, n: f'<circle cx="{P(q)[0]:.2f}" cy="{P(q)[1]:.2f}" r=".72" fill="{COL[n]}" stroke="#fff" stroke-width=".15"/>'
@@ -196,15 +196,17 @@ def view(f):
         o.append(dot(q, SHIELD[n]) if n in SHIELD else f'<circle cx="{P(q)[0]:.2f}" cy="{P(q)[1]:.2f}" r=".6" fill="#a9a08d"/>')
     for q, n in TERM.items():
         o.append(dot(q, n))
-        if f == 2: o.append(T(P(q)[0], Y(24) - (2.6 if q[0] == 7 else 1.4), 'blind.' if q[0] == 7 else 'DATA' if n == 'LINE' else n, 1.15, COL[n]))
+        if f == 2: o.append(T(P(q)[0], Y(24) - 1.4, 'blind.' if q[0] == 8 else 'DATA' if n == 'LINE' else n, 1.15, COL[n]))
     for p in PARTS: o.append(dot(p[2], p[3]) + dot(p[4], p[5]))
     for w in show:
         for q in (w[3][0], w[3][-1]): o.append(dot(q, w[2]))
     for q, n in THROUGH: o.append(f'<circle cx="{P(q)[0]:.2f}" cy="{P(q)[1]:.2f}" r=".72" fill="#fff" stroke="{COL[n]}" stroke-width=".42"/>')
     for q, n in USED.items():                                            # header pin names, outside the socket
-        left = (q[0] == 2) == (f == 1); dy = -2.14 if q == (2, 10) else .4
-        if q == (2, 8): continue
-        if q == (2, 10) and f == 1: o.append(T(-2.4, Y(10) + .4, pins[q], 1.05, COL[n], 'end')); continue
+        left = (q[0] == 2) == (f == 1); dy = .4
+        if q == (2, 10) and f == 1: o.append(T(-2.9, Y(10) + .4, pins[q], 1.05, COL[n], 'end')); continue
+        if q in ((9, 16), (9, 18)):                                       # C1 is beside them
+            if f == 1: o.append(T(W + 2.9, Y(q[1]) + .4, pins[q], 1.05, COL[n], 'start'))
+            continue
         o.append(T(m(X(q[0])) + (-1.5 if left else 1.5), Y(q[1]) + dy, pins[q], 1.05, COL[n], 'end' if left else 'start'))
     for n, _, net, pts in show:                                          # labels: near the leg, or on the longest segment
         q = [P(p) for p in pts]
@@ -213,7 +215,6 @@ def view(f):
             a, b = P(cells(pts)[0]), P(cells(pts)[1])
         else: a, b = max(zip(q, q[1:]), key=lambda s: abs(s[0][0] - s[1][0]) + abs(s[0][1] - s[1][1]))
         x, y = (a[0] + b[0]) / 2, (a[1] + b[1]) / 2
-        if n == 'R1' and net == 'IMP': y += 5
         if n in (2, 3) and f == (2 if n == 2 else 1) or n in (1, 5): continue
         o.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r=".88" fill="#fff" stroke="{COL[net]}" stroke-width=".22"/>' + T(x, y + .38, n, .98 if isinstance(n, str) else 1.12, COL[net]))
     for q in no_tin() if f == 2 else ():
@@ -238,7 +239,7 @@ def table(col):
         o.append(f'<circle cx=".9" cy="{y[0]-.45:.2f}" r=".95" fill="#fff" stroke="{c}" stroke-width=".22"/>' + T(.9, y[0], w[0], 1.1, c) + T(2.8, y[0], path(w[2]), 1.3, c, 'start', 600)); y[0] += 2.4
     if col == 1:
         head('1. Composants (face 1), pattes pliées (↳)'); [part(p) for p in PARTS if p[0] not in SENSOR]
-        text('Étamez les trous sous les pattes, sauf ceux marqués ✕ : ' + ', '.join(name(2, q) for q in no_tin()) + ' (face 2).', '#c00')
+        text('Étamez les trous sous les pattes, sauf ceux marqués ✕ :', '#c00'); text(', '.join(name(2, q) for q in no_tin()) + ' (face 2).', '#c00')
         head('2. Petits fils nus ou chutes de pattes'); [wire(w) for w in WIRES if w[0] not in SENSOR_W]
         head('Couleurs')
         for i, (n, t) in enumerate(LABEL.items()): o.append(f'<circle cx="{.9 + i % 2 * 19}" cy="{y[0] + i // 2 * 2.3 - .45:.2f}" r=".8" fill="{COL[n]}"/>' + T(2.6 + i % 2 * 19, y[0] + i // 2 * 2.3, t, 1.35, COL[n], 'start'))
@@ -250,7 +251,7 @@ def table(col):
         text('Sans R4 ou R5 : un fil à la place, sur le même chemin.'); text('Sans D3 ou D4 : rien à mettre.')
         head('5. Connecteurs, en dernier')
         text('Pas d’étain dans leurs trous avant de les avoir posés.', '#c00')
-        text('J4 : 3 plots au pas de 2,54 mm (GND, blindage, IMP).'); text('J3, J4, J5 sur la face 2, puis J1, J2 sur la face 1.')
+        text('J4 (3 plots) et J5 (2 plots) : pas de 5,08 mm, clipsés ensemble.'); text('J3, J4, J5 sur la face 2, puis J1, J2 sur la face 1.')
     return ''.join(o), y[0]
 
 if __name__ == '__main__':

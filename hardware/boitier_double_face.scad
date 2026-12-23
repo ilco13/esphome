@@ -1,35 +1,46 @@
-// Boîtier rail DIN 3 modules, plaque 10x24 double face montée SUR LA TRANCHE
-// x : largeur, y : bas -> haut du tableau, z : rail -> façade (z = 0 : dos du corps)
-// Repère de la plaque : bx = 0 .. 30,2 (vue face 1), by = 0 (haut) .. 70,2 ; voir gen_double_face.py
+// Boîtier rail DIN 3 modules au format disjoncteur, plaque 10x24 double face montée SUR LA TRANCHE
+// Mêmes pièces pour les deux cartes : la coque (avec le nez qui traverse le plastron), le dos (attache de rail et verrou
+// d'un seul bloc) et une cale. La S3 se monte tête en bas : son Ethernet sort en bas, comme celui de la P4 ; la cale va
+// au-dessus de la plaque avec la P4, au-dessous avec la S3.
+// x : largeur, y : bas -> haut du tableau, z : rail -> façade (z = 0 : jonction dos / coque, z = -6 : face du rail)
+// Repère de la plaque : bx = 0 .. 30,2 (vue face 1), by = 0 (haut) .. 70,2 ; voir gen_plaque_v2.py et gen_double_face.py
 
-piece = "assemblage";   // corps | couvercle | platine | loquet | assemblage | vue
-
-plaque = 1;             // 1 : plaque_10x24_double_face.svg ; 2 : plaque_v2.svg (seul le corps change ; `vue` montre la 1)
-decal_born = plaque == 2 ? 2.54 : 0;    // borniers IZAR et sonde un cran vers le fond du boîtier
+piece = "vue";          // coque | dos | cale | vue ; `carte` et `plaque` ne changent que la vue et les contrôles
+carte  = "p4";          // p4 : ESP32-P4-ETH, USB-C en haut ; s3 : ESP32-S3-ETH, tête en bas
+plaque = 2;             // 2 : plaque_v2.svg ; 1 : plaque_10x24_double_face.svg
+s3 = carte == "s3";
+bloc5 = plaque == 2;    // un seul bornier de 5 plots au pas de 5,08 (3 IZAR + 2 sonde), colonnes 2 à 10
 
 /* ---- mesures ---- */
+prof  = 65;             // du rail à la façade du nez ; à régler sur celle des disjoncteurs voisins
+nez_h = 44.6;           // hauteur du nez (découpe du plastron : 45 mm au moins)
+nez_l = 53;             // largeur du nez (3 modules = 54 mm, moins le jeu)
 pcb   = [30.2, 70.2, 1.6];
-poe_h = 17.8;           // point le plus haut du module PoE au-dessus de la P4 (estimé sur photo : 17,6)
+poe_h = 17.8;           // point le plus haut du module PoE au-dessus de la carte (estimé sur photo : 17,6)
 shield_h = 4.3;         // point le plus haut du shield, à partir de 12,6 mm de la plaque (estimé sur photo : 4,1)
 d_cable = 7;            // passages des câbles Linky et IZAR
-clip  = 0.5;            // couvercle : prise des clips dans la gorge ; 0,4 = plus souple, 0,55 = plus dur
-jeu_c = 0.1;            // couvercle : jeu de chaque côté dans le corps
-jeu_h = 0.15;           // couvercle : jeu en haut et en bas ; 0,05 = plus serré, 0,3 = plus libre
+jeu_v = .5;             // jeu autour du verrou imprimé en place ; 0,6 s'il reste collé
 /* ----------------- */
 
-L = 54; e = 1.8; fond = 2.4; couv = 2; jeu = 0.25;
-Hb = 85.6;                                   // hauteur extérieure
+L = 54; e = 1.8; ep = 2; P = 6;              // P : épaisseur du dos
+s3_h = 14.5;                                 // S3 : la prise Ethernet dépasse la plaque (plan Waveshare)
+Hb = 90;                                     // hauteur extérieure
+y_bas = 11.9; cale_h = 4.7; y_haut = y_bas + pcb[1] + cale_h + .2;    // butées de l'ensemble plaque + cale
+fond = -1;                                   // bord arrière de la plaque, dans la rainure du dos
 xb = e + 11 + 1.6 + shield_h + .7 + pcb[2];  // plan de la face 1 ; la face 2 est en xb - 1,6
 x2 = xb - pcb[2];
-xp = xb + 11 + 1.6;                          // dessus de la P4
-corps_z = fond + pcb[0] + .4;                // 33 ; + couvercle 2 + platine 6 = 41 mm du rail
-yh = Hb - e - 1;                             // bord haut de la plaque
-yc = Hb / 2;
+xp = xb + 11 + 1.6;                          // dessus de la carte
+zs = fond + pcb[0] + .3;                     // intérieur de l'épaulement : il bloque l'avant de la plaque
+corps_z = zs + ep;                           // 31,5 ; + dos 6 = 37,5 mm du rail à l'épaulement
+yh = y_bas + pcb[1];                         // bord haut de la plaque (P4)
+yc = 42.8;                                   // axe du rail et du nez
 function Yb(y) = yh - y;                     // y de la plaque -> y du boîtier
 function Zb(d) = fond + d;                   // distance au bord arrière de la plaque -> z du boîtier
 function Zc(x) = fond + pcb[0] - x;          // x de la plaque (vue face 1) -> z : la colonne 1 est côté façade
-zp4 = Zb(15.1); ztic = Zc(13.83); zizar = Zc(16.37 + decal_born);
-fix = [[L/2 - 13.75, yc + 12], [L/2 + 19, yc + 12], [L/2 - 13.75, yc - 12], [L/2 + 19, yc - 12]];
+zp4 = Zb(15.1); zcab = Zc(13.83);            // milieu des prises ; passage de câble le plus en avant
+// place ce qui est dessiné pour la P4 : la S3 est tournée d'un demi-tour autour de x
+module pose() if (s3) translate([0, y_bas + cale_h + .1 + yh, 2*fond + pcb[0]]) rotate([180, 0, 0]) children(); else children();
+vis = [for (x = [5, L - 4], y = [5, Hb - 5]) [x, y]];   // M3x6 fraisées, par l'arrière
 $fn = 40;
 echo(jeu_poe = L - e - (xp + poe_h));
 
@@ -38,148 +49,129 @@ module rbox(d, r = 1.5) linear_extrude(d[2]) offset(r) offset(-r) square([d[0], 
 // trou oblong : c = centre, d = diamètre, a = longueur en plus selon z ; axe y ou x
 module trou_y(c, d, a = 0, h = e + 2) hull() for (k = [-a/2, a/2]) translate([c[0], c[1], c[2] + k]) rotate([-90, 0, 0]) cylinder(d = d, h = h);
 module trou_x(c, d, a = 0, h = e + 2) hull() for (k = [-a/2, a/2]) translate([c[0], c[1], c[2] + k]) rotate([0, 90, 0]) cylinder(d = d, h = h);
+module txt(t, h) linear_extrude(1) text(t, h, halign = "center");
 
-module corps() {
-  gb = Yb(pcb[1]);                           // bord bas de la plaque
+/* ---- coque et nez ---- imprimés façade contre le plateau, supports sous les deux épaulements */
+module coque() {
+  x0 = (L - nez_l) / 2; y0 = yc - nez_h / 2; zf = prof - P; en = 1.8;
   difference() {
     union() {
       difference() {
-        rbox([L, Hb, corps_z]);
-        translate([e, e, fond]) rbox([L - 2*e, Hb - 2*e, 99], .6);
+        union() {
+          rbox([L, Hb, corps_z]);
+          translate([x0, y0, corps_z - 1]) rbox([nez_l, nez_h, zf - corps_z + 1 - .8]);
+          hull() {
+            translate([x0, y0, zf - .81]) rbox([nez_l, nez_h, .01]);
+            translate([x0 + .8, y0 + .8, zf - .01]) rbox([nez_l - 1.6, nez_h - 1.6, .01], .8);
+          }
+        }
+        translate([e, e, -1]) rbox([L - 2*e, Hb - 2*e, zs + 1], .6);
+        translate([x0 + en, y0 + en, zs - 1]) rbox([nez_l - 2*en, nez_h - 2*en, zf - ep - zs + 1], .6);
       }
-      // rainures : la plaque glisse depuis la façade ; prise de 2 mm en bas, 1,5 mm en haut
-      translate([xb + .15, e - .5, fond - .5]) cube([1.6, gb + 2 - e + .5, pcb[0] - 2]);
-      // côté face 2, seulement à l'arrière : l'embase IZAR doit pouvoir passer
-      translate([x2 - .15 - 1.6, e - .5, fond - .5]) cube([1.6, gb + 2 - e + .5, Zb(9.2 - decal_born) - fond + .5]);
-      translate([x2 - 1.75, e - .5, fond - .5]) cube([xb - x2 + 3.4, gb - .1 - e + .5, Zb(9.2 - decal_born) - fond + .5]); // appui bas arrière
-      translate([x2 + .3, e - .5, fond - .5]) cube([xb - x2 + 1.35, gb - .1 - e + .5, pcb[0] - 2]);               // appui bas, du fond à la façade
-      translate([xb + .15, yh - 1.5, fond - .5]) cube([1.6, 1.5 + 1.5, pcb[0] - 2]);
-      for (z = [[fond - .5, Zb(7.8)], [Zb(19.9), Zb(28)]])
-        translate([x2 - .15 - 1.2, yh - 1.5, z[0]]) cube([1.2, 3, z[1] - z[0]]);
+      // la plaque : pincée à l'avant entre des nervures, appuyée sur toute sa profondeur côté face 1 ;
+      // côté face 2 rien ne gêne les borniers, l'arrière est tenu par la rainure du dos
+      for (y = [[y_bas, y0], [y0 + nez_h, y_haut]], x = [x2 - 1.55, xb + .15]) translate([x, y[0], zs - 1]) cube([1.4, y[1] - y[0], 1.5]);
+      for (y = [[y_bas - 1, y_bas + cale_h + 2], [yh - 1.5, y_haut + .5]]) translate([xb + .15, y[0], 0]) cube([1.6, y[1] - y[0], zs + .5]);
+      for (y = [[e - .5, y_bas - .1], [y_haut, Hb - e + .5]]) translate([x2 + .3, y[0], 0]) cube([xb - x2 + 1.45, y[1] - y[0], zs + .5]);
+      // plots des vis, amincis vers le coin : pas de support
+      for (p = vis) hull() {
+        translate([p[0], p[1], 0]) cylinder(d = p[0] < L/2 ? 7 : 5.6, h = 5);        // à droite, la prise Ethernet passe à côté
+        translate([p[0] < L/2 ? e : L - e, p[1] < Hb/2 ? e : Hb - e, 12]) cylinder(d = .6, h = .1);
+      }
     }
-    for (p = fix) translate([p[0], p[1], -1]) {
-      cylinder(d = 3.3, h = 5);
-      translate([0, 0, 1 + fond - 1.4]) cylinder(d1 = 3.3, d2 = 6.4, h = 1.6);
-    }
-    // bas : RJ45, câble IZAR
+    for (p = vis) translate([p[0], p[1], -1]) cylinder(d = 2.6, h = 6.5);
+    // bas : RJ45 et USB-C de la S3 ; haut : USB-C de la P4 (surmoulage de fiche : 12,35 x 6,5 mm au plus)
     translate([xp - 1, -1, zp4 - 8.5]) cube([15.2, e + 2, 17]);
-    trou_y([x2 - 1 - d_cable/2, -1, zizar], d_cable);
-    // haut : USB-C (surmoulage de fiche : 12,35 x 6,5 mm au plus), câble Linky
-    hull() for (i = [-1, 1], k = [-1, 1]) translate([xp + 1.6 + i * 2.1, Hb - e - 1, zp4 + k * 4.9]) rotate([-90, 0, 0]) cylinder(r = 1.5, h = e + 2);
-    trou_y([x2 - 9, Hb - e - 1, ztic], d_cable);
-    // gorges de clipsage du couvercle
-    for (x = [e - .6, L - e - .01]) translate([x, 14, corps_z - 4.1]) cube([.61, Hb - 28, 1.4]);
-    // aération des flancs
-    for (x = [-1, L - 3], i = [x < 0 ? 1 : 0 : 7]) translate([x, 18 + i * 6.5, 8]) cube([4, 2.2, 16]);
-    // flanc gauche : accès aux 2 vis du bornier IZAR (boîtier sorti du rail)
-    trou_x([-1, Yb(64.9), zizar], 5.5, 3.5);                         // bornier au pas de 3,5
+    for (u = [[xp - 3.2, -1], [xp + 1.6, Hb - e - 1]])
+      hull() for (i = [-1, 1], k = [-1, 1]) translate([u[0] + i * 2.1, u[1], zp4 + k * 4.9]) rotate([-90, 0, 0]) cylinder(r = 1.5, h = e + 2);
+    // câbles IZAR et Linky : encoches ouvertes vers l'arrière, les câbles se posent avec la plaque
+    for (y = [-1, Hb - e - 1]) hull() for (z = [-9, zcab]) translate([x2 - 5.5, y, z]) rotate([-90, 0, 0]) cylinder(d = d_cable, h = e + 2);
+    // aération : flancs, et base du nez en haut et en bas, derrière le plastron
+    for (x = [-1, L - 3], i = [x < 0 ? 1 : 0 : 7]) translate([x, 18 + i * 6.5, 6]) cube([4, 2.2, 16]);
+    for (y = [y0 - 1, y0 + nez_h - en - 1], i = [0 : 9]) translate([L/2 - 19 + i * 4 , y, corps_z]) cube([2, en + 2, 4]);
+    translate([L/2, yc + 3, zf - .5]) txt("ESPhome", 6.5);
+    translate([L/2, yc - 8, zf - .5]) txt("LINKY  -  EAU", 3.8);
   }
 }
 
-// section d'une languette, de y0 à Hb - y0
-module bout(y0, z, h) translate([0, 0, z]) linear_extrude(h)
-  polygon([[e + jeu_c, y0 + .6], [e + jeu_c + .6, y0], [e + jeu_c + 1.6, y0],
-           [e + jeu_c + 1.6, Hb - y0], [e + jeu_c + .6, Hb - y0], [e + jeu_c, Hb - y0 - .6]]);
-module couvercle() {        // plat, imprimé façade contre le plateau, sans supports
+/* ---- dos : fond, crochet de rail DIN 35 mm et verrou à ressort, imprimés d'un bloc ----
+   z = 0 : contre la coque et contre le plateau, z = 6 : face du rail */
+cx = 34.5; lx = 16; tv = 3;                  // verrou : axe (à côté de la plaque), largeur, épaisseur
+// profil en queue d'aronde : le verrou ne peut pas sortir vers l'intérieur ; m = marge de chaque côté
+module queue(y0, y1, m, h, b = 0) translate([cx, y1, 0]) rotate([90, 0, 0]) linear_extrude(y1 - y0)
+  polygon([[-lx/2 - m, -b], [lx/2 + m, -b], [lx/2 + m, 0], [lx/2 + m + 1, 1], [lx/2 + m + 1, h], [-lx/2 - m - 1, h], [-lx/2 - m - 1, 1], [-lx/2 - m, 0]]);
+module verrou() translate([0, yc + .6, 0]) { // +0,6 : précontrainte du ressort une fois sur le rail
   difference() {
-    union() {
-      translate([0, 0, corps_z]) rbox([L, Hb, couv]);
-      // languettes d'une paroi à l'autre : leurs bouts empêchent le couvercle de coulisser de haut en bas ;
-      // bouts amincis vers le fond (entrée facile, dépose en basculant) et coins cassés (congé du corps)
-      for (m = [0, 1]) translate([m * L, 0, 0]) mirror([m, 0, 0]) hull() {
-        bout(e + jeu_h, corps_z - 1.5, 1.51);
-        bout(e + jeu_h + .8, corps_z - 4.5, .01);
-      }
-      // clips : pente douce à l'entrée, 45° côté façade ; dépassent de `clip` dans la gorge (0,6 mm)
-      for (m = [0, 1]) translate([m * L, 0, 0]) mirror([m, 0, 0])
-        translate([0, Hb - 20, corps_z]) rotate([90, 0, 0]) linear_extrude(Hb - 40)
-          polygon([[e + jeu_c + .3, -2.75 + jeu_c + .3], [e - clip, -2.75 - clip], [e - clip, -2.95 - clip],
-                   [e + jeu_c, -4.2], [e + jeu_c + .3, -4.2]]);
-      // butées qui bloquent la plaque au fond des rainures
-      // et la pincent sur 2 mm
-      for (y = [Yb(24), Yb(8)]) difference() {
-        translate([x2 - 1.8, y, corps_z - 2.4]) cube([xb - x2 + 3.6, 4, 2.41]);
-        translate([x2 - .2, y - 1, corps_z - 9]) cube([xb - x2 + .4, 6, 8.9]);
-      }
-    }
-    for (i = [0 : 7]) translate([xp, 22 + i * 5, corps_z - 1]) cube([L - xp - 6, 1.8, 5]);
-    for (y = [-1, Hb - 1.2]) translate([L/2 - 5, y, corps_z - .01]) cube([10, 2.2, .9]);
-    // repères : ce que l'on branche en bas / en haut
-    translate([xp + 6.6, 3, corps_z + couv - .5]) linear_extrude(1) text("RJ45", 3.4, halign = "center");
-    translate([x2 - 6, 3, corps_z + couv - .5]) linear_extrude(1) text("IZAR", 3.4, halign = "center");
-    translate([x2 - 6, Hb - 6.6, corps_z + couv - .5]) linear_extrude(1) text("LINKY", 3.4, halign = "center");
-    translate([xp + 3, Hb - 6.6, corps_z + couv - .5]) linear_extrude(1) text("USB", 3.4, halign = "center");
+    queue(-47.8, -11, 0, tv);                // dépasse de 4 mm sous le boîtier
+    translate([cx - 3.5, -46.3, -1]) cube([7, 1.6, 9]);      // prise du tournevis
   }
+  // crochet mobile : lèvre de 2,2 mm, rampe d'encliquetage
+  translate([cx - lx/2, -17.7, tv - .01]) rotate([90, 0, 90]) linear_extrude(lx)
+    polygon([[0, 0], [-6, 0], [-6, P - tv + 1.6], [0, P - tv + 5.4], [2.2, P - tv + 3.6], [0, P - tv + 1.4]]);
+  // ressort (lames de 1 mm), soudé au dos en haut
+  for (i = [0 : 3]) translate([cx - lx/2, -8 + i * 4.8, 0]) cube([lx, 1, tv]);
+  for (i = [0 : 4]) translate([i % 2 ? cx + lx/2 - 2 : cx - lx/2, -12.8 + i * 4.8, 0]) cube([2, 5.8, tv]);
 }
-
-/* ---- attache de rail DIN 35 mm ----  z = 0 : contre le dos du corps, z = 6 : face du rail */
-P = 6; can = 3.4; lx = 16;
-platine_l = 46;
-module platine() {
-  x0 = (L - platine_l) / 2;
+module dos_fixe() {
   difference() {
     union() {
-      translate([x0, yc - 42, 0]) rbox([platine_l, 70, P]);
+      rbox([L, Hb, P]);
       // crochet fixe haut : le rail (1 mm) passe dessous, lèvre à 45°
-      translate([x0 + 3, yc + 17.7, P - .01]) rotate([90, 0, 90]) linear_extrude(platine_l - 6)
+      translate([6, yc + 17.7, P - .01]) rotate([90, 0, 90]) linear_extrude(L - 12)
         polygon([[0, 0], [6, 0], [6, 4.8], [-2.2, 4.8], [-2.2, 3.6], [0, 1.4]]);
     }
-    // couloir du loquet, ouvert côté corps
-    translate([L/2 - lx/2 - jeu, yc - 43, -1]) cube([lx + 2*jeu, 63, can + 1]);
-    // fenêtre du crochet mobile
-    translate([L/2 - lx/2 - jeu, yc - 43, -1]) cube([lx + 2*jeu, 43 - 14.5, P + 2]);
-    for (p = fix) translate([p[0], p[1], -1]) cylinder(d = 2.6, h = P + .2);
-  }
-  translate([L/2, yc + 14.5, 0]) cylinder(d = 4, h = can + .1);   // pion du ressort (0,6 mm de précontrainte)
-  // pontet qui retient le loquet côté rail, sous la lèvre du rail
-  translate([L/2 - lx/2 - 2, yc - 40, can + .2]) cube([lx + 4, 8, P - can - .2]);
-}
-module loquet() {           // à plat, crochet vers le haut
-  w = lx; t = 3;
-  translate([L/2, yc, 0]) {
-    // corps glissant, dépasse de 3 mm sous le boîtier
-    translate([-w/2, -47.8, 0]) cube([w, 36.8, t]);
-    // crochet mobile : bord à y = -17,7, lèvre de 2,2 mm, rampe d'encliquetage
-    translate([-w/2, -17.7, t - .01]) rotate([90, 0, 90]) linear_extrude(w)
-      polygon([[0, 0], [-6, 0], [-6, P - t + 1.6], [0, P - t + 5.4], [2.2, P - t + 3.6], [0, P - t + 1.4]]);
-    // ressort en traction (lames de 1 mm), accroché au pion de la platine :
-    // il tire le crochet vers le rail
-    for (i = [0 : 3]) translate([-w/2, -8 + i * 4.8, 0]) cube([w, 1, t]);
-    for (i = [0 : 4]) translate([i % 2 ? w/2 - 2 : -w/2, -12.8 + i * 4.8, 0]) cube([2, 5.8, t]);
-    difference() {
-      translate([-w/2, 10.4, 0]) cube([w, 7, t]);
-      translate([0, 13.9, -1]) cylinder(d = 4.4, h = 9);
+    translate([x2 - .15, y_bas - .2, -1]) cube([pcb[2] + .3, y_haut - y_bas + .4, 1 - fond + .2]);   // rainure : plaque et cale
+    for (y = [y_bas, y_haut - 11]) translate([x2 - 10.5, y, -1]) cube([10.6, 11, 1.6]);        // place du bloc de 5 plots
+    queue(-1, yc - 9, jeu_v, P + 1, 1);
+    translate([cx - lx/2 - jeu_v, yc - 10, -1]) cube([lx + 2*jeu_v, 21.5, P + 2]);
+    for (p = vis) translate([p[0], p[1], 0]) {
+      translate([0, 0, -1]) cylinder(d = 3.4, h = P);
+      translate([0, 0, .4]) cylinder(d1 = 3.4, d2 = 6.6, h = 1.6);
+      translate([0, 0, 1.99]) cylinder(d = 6.6, h = P);
     }
   }
+  // pontet qui retient le verrou côté rail
+  translate([cx - lx/2 - 2.5, yc - 40, tv + .6]) cube([lx + 5, 8, P - tv - .6]);
 }
-module loquet_perce() difference() {
-  loquet();
-  translate([L/2 - 3.5, yc - 46.3, -1]) cube([7, 1.6, 9]);     // prise du tournevis
-}
+module dos() { dos_fixe(); verrou(); }
 
 module maquette() {
   // b(...) : boîte donnée en cotes plaque, de a à z selon x du boîtier
   module b(x0, x1, y0, y1, a, z) translate([a, Yb(y1), Zc(x1)]) cube([z - a, y1 - y0, x1 - x0]);
   color("#c9a86a") b(0, pcb[0], 0, pcb[1], x2, xb);
   color("#333") for (x = [6.21, 23.99]) b(x - 1.25, x + 1.25, 4.6, 55.5, xb, xb + 11);
-  color("#246") b(4.6, 25.6, 1.13, 79.13, xb + 11, xp);
-  color("silver") b(7.1, 23.1, 58.9, 79.93, xp, xp + 13.3);
-  color("silver") b(10.6, 19.6, -.27, 7, xp, xp + 3.2);
-  color("orange", .5) b(4.6, 25.6, 18, 56, xp, xp + poe_h);
+  if (s3) {                                                            // cotes du plan Waveshare
+    color("#246") b(4.6, 25.6, -13.98, 58.82, xb + 11, xp);
+    color("silver") b(6.6, 23.6, -s3_h, 1, xp, xp + 13.3);
+    color("silver") b(10.6, 19.6, -s3_h, -6.3, xp - 4.8, xp - 1.6);
+    color("orange", .5) b(4.6, 25.6, 1.2, 41, xp, xp + poe_h);
+  } else {
+    color("#246") b(4.6, 25.6, 1.13, 79.13, xb + 11, xp);
+    color("silver") b(7.1, 23.1, 58.9, 79.93, xp, xp + 13.3);
+    color("silver") b(10.6, 19.6, -.27, 7, xp, xp + 3.2);
+    color("orange", .5) b(4.6, 25.6, 18, 56, xp, xp + poe_h);
+  }
   color("#e8d5b0") b(8, 22, 32, 53, xb, xb + 4);                       // composants sous la P4
+  if (bloc5) color("#e8d5b0") b(25.3, 27.8, 43, 50, xb, xb + 7);         // C1, à côté de la barrette
   color("#222") b(4.37, 23.36, 10.97, 27.86, x2 - 12.6, x2 - 11);      // shield
   color("#222") b(4.4, 23.3, 11, 27.8, x2 - 12.6 - shield_h, x2 - 12.6);
   color("#222") b(7.5, 20.2, 22.4, 27.5, x2 - 11, x2);
   color("limegreen") b(9.5, 18.2, 14, 22.4, x2 - 11, x2 - 1.5);         // bornier Linky (fixe)
-  color("orange") b(1.8 + decal_born, 10.6 + decal_born, 60, 68.8, x2 - 10, x2);                 // bornier de la sonde
+  if (bloc5) color("limegreen") b(3.4, 29.35, 59.7, 69.5, x2 - 10, x2);  // bloc de 5 (volume large)
+  else color("orange") b(1.8, 10.6, 60, 68.8, x2 - 10, x2);                 // bornier de la sonde
   color("#e8d5b0") b(2.4, 5, 36, 60, x2 - 3, x2);                      // R3, R4
-  color("limegreen") b(12 + decal_born, 20.8 + decal_born, 59.7, 69.5, x2 - 10, x2);             // bornier IZAR (volume large)
+  if (!bloc5) color("limegreen") b(12, 20.8, 59.7, 69.5, x2 - 10, x2);             // bornier IZAR (volume large)
 }
-// volume balayé par le montage quand il glisse depuis la façade
-module glisse() for (k = [0 : 8]) translate([0, 0, k * 4.5]) maquette();
+// volume balayé par le montage quand il entre par l'arrière
+module glisse() for (k = [0 : 8]) translate([0, 0, -k * 4.5]) pose() maquette();
+// la cale prolonge la plaque ; une chute de plaque à trous convient aussi
+module cale() cube([cale_h, pcb[0] - .3, pcb[2]]);
+module cale_posee() translate([xb, s3 ? y_bas : yh + .1, fond + .1]) rotate([0, -90, 0]) translate([0, 0, 0]) mirror([1, -1, 0]) cale();
+module dos_pose() mirror([0, 0, 1]) dos();
 
-/* ---- vue 3D : carte détaillée dans le boîtier ouvert ---- */
-ouvert = true;              // true : façade et flancs transparents ; false : boîtier fermé
+/* ---- vue 3D ---- */
+ouvert = true;              // true : coque transparente ; false : boîtier fermé
+eclate = 0;                 // écart entre le dos, la carte et la coque
 module carte_detail() {
   module b(x0, x1, y0, y1, a, z) translate([a, Yb(y1), Zc(x1)]) cube([z - a, y1 - y0, x1 - x0]);
   module axe(x, y, a, h, d) translate([a, Yb(y), Zc(x)]) rotate([0, 90, 0]) cylinder(d = d, h = h, $fn = 20);
@@ -197,26 +189,45 @@ module carte_detail() {
   // barrettes et P4
   color("#222") for (c = [2, 9]) b(X(c) - 1.25, X(c) + 1.25, Y(1) - 1.27, Y(20) + 1.27, xb, xb + 8.5);
   color("#222") for (c = [2, 9]) b(X(c) - 1.25, X(c) + 1.25, Y(1) - 1.27, Y(20) + 1.27, xb + 8.5, xb + 11);
-  color("#1a237e") b(4.6, 25.6, 1.13, 79.13, xb + 11, xp);
   color("#d9b44a") for (c = [2, 9], r = [1 : 20]) axe(X(c), Y(r), xp, .5, 1.5);
-  color("#444") b(10, 20, 26, 36, xp, xp + 1);
-  color("silver") difference() { b(7.1, 23.1, 58.9, 79.93, xp, xp + 13.3); b(9.1, 21.1, 68, 81, xp + 2, xp + 11); }
-  color("silver") difference() { b(10.6, 19.6, -.27, 7, xp, xp + 3.2); b(11.3, 18.9, -1, 5, xp + .7, xp + 2.5); }
+  if (s3) {
+    color("#1a237e") b(4.6, 25.6, -13.98, 58.82, xb + 11, xp);
+    color("#444") b(11, 19, 42, 50, xp, xp + 1);
+    color("silver") difference() { b(6.6, 23.6, -s3_h, 1, xp, xp + 13.3); b(9.1, 21.1, -16, -3, xp + 2, xp + 11); }
+    color("silver") difference() { b(10.6, 19.6, -s3_h, -6.3, xp - 4.8, xp - 1.6); b(11.3, 18.9, -16, -9, xp - 4.1, xp - 2.3); }
+  } else {
+    color("#1a237e") b(4.6, 25.6, 1.13, 79.13, xb + 11, xp);
+    color("#444") b(10, 20, 26, 36, xp, xp + 1);
+    color("silver") difference() { b(7.1, 23.1, 58.9, 79.93, xp, xp + 13.3); b(9.1, 21.1, 68, 81, xp + 2, xp + 11); }
+    color("silver") difference() { b(10.6, 19.6, -.27, 7, xp, xp + 3.2); b(11.3, 18.9, -1, 5, xp + .7, xp + 2.5); }
+  }
   // module PoE (forme simplifiée)
-  color("#0d47a1") b(4.6, 25.6, 18, 56, xp + 7, xp + 8.6);
-  color("#333") b(8, 22, 26, 44, xp + 8.6, xp + poe_h);
-  color("#222") for (y = [20, 53]) b(8, 22, y - 1.2, y + 1.2, xp, xp + 7);
+  pd = s3 ? 1.2 : 18;
+  color("#0d47a1") b(4.6, 25.6, pd, pd + 38, xp + 7, xp + 8.6);
+  color("#333") b(8, 22, pd + 8, pd + 26, xp + 8.6, xp + poe_h);
+  color("#222") for (y = [pd + 2, pd + 35]) b(8, 22, y - 1.2, y + 1.2, xp, xp + 7);
   // petits composants sous la P4 (R1, R2, C1, D1, D2 ; colonnes / lignes du plan)
   module couche(x, y0, y1, d, l, c) {
     color("silver") translate([xb + 1.6, Yb(y1), Zc(x)]) rotate([-90, 0, 0]) cylinder(d = .6, h = y1 - y0, $fn = 12);
     color(c) translate([xb + 1.6, Yb((y0 + y1) / 2) - l/2, Zc(x)]) rotate([-90, 0, 0]) cylinder(d = d, h = l, $fn = 20);
   }
-  couche(X(4), Y(12), Y(16), 2.3, 6, "#e0c08a");
-  couche(X(8), Y(12), Y(16), 2.3, 6, "#e0c08a");
-  couche(X(5), Y(12), Y(16), 1.9, 4, "#d2691e");
-  color("silver") translate([xb + 1.6, Yb(Y(19)), Zc(X(8))]) cylinder(d = .6, h = X(8) - X(3), $fn = 12);
-  color("#d2691e") translate([xb + 1.6, Yb(Y(19)), Zc(X(5.5)) - 2]) cylinder(d = 1.9, h = 4, $fn = 20);
-  color("#f0a030") b(X(6) - 1.2, X(6) + 1.2, Y(11) , Y(13), xb + .5, xb + 4);
+  module h(c0, c1, r, d, l, c) {
+    color("silver") translate([xb + 1.6, Yb(Y(r)), Zc(X(c1))]) cylinder(d = .6, h = X(c1) - X(c0), $fn = 12);
+    color(c) translate([xb + 1.6, Yb(Y(r)), Zc(X((c0 + c1) / 2)) - l/2]) cylinder(d = d, h = l, $fn = 20);
+  }
+  if (!bloc5) {
+    couche(X(4), Y(12), Y(16), 2.3, 6, "#e0c08a");
+    couche(X(8), Y(12), Y(16), 2.3, 6, "#e0c08a");
+    couche(X(5), Y(12), Y(16), 1.9, 4, "#d2691e");
+    color("silver") translate([xb + 1.6, Yb(Y(19)), Zc(X(8))]) cylinder(d = .6, h = X(8) - X(3), $fn = 12);
+    color("#d2691e") translate([xb + 1.6, Yb(Y(19)), Zc(X(5.5)) - 2]) cylinder(d = 1.9, h = 4, $fn = 20);
+    color("#f0a030") b(X(6) - 1.2, X(6) + 1.2, Y(11) , Y(13), xb + .5, xb + 4);
+  } else {                                                             // positions de gen_plaque_v2.py
+    h(4, 8, 10, 2.3, 6, "#e0c08a"); h(4, 8, 11, 1.9, 4, "#d2691e"); h(3, 8, 12, 2.3, 6, "#6ec1e4"); h(5, 8, 13, 1.9, 4, "#d2691e");
+    h(3, 8, 14, 1.9, 4, "#d2691e"); h(4, 8, 15, 2.3, 6, "#6ec1e4"); h(5, 8, 21, 1.9, 4, "#d2691e");
+    couche(X(7), Y(16), Y(20), 2.3, 6, "#e0c08a"); couche(X(3), Y(16), Y(20), 2.3, 6, "#6ec1e4");
+    color("#f0a030") b(X(10) - 1.2, X(10) + 1.2, Y(16), Y(18), xb + .5, xb + 5);
+  }
   // shield, son connecteur et la fiche Linky
   color("#222") b(7.5, 20.2, 22.4, 27.5, x2 - 11, x2);
   color("#b71c1c") b(4.37, 23.36, 10.97, 27.86, x2 - 12.6, x2 - 11);
@@ -226,10 +237,22 @@ module carte_detail() {
     b(9.7, 17.9, 14.5, 22.4, x2 - 11, x2 - 1.5);
     for (x = [12.08, 15.58]) translate([x2 - 8.5, Yb(18), Zc(x)]) rotate([-90, 0, 0]) cylinder(d = 2.4, h = 6, $fn = 20);
   }
+  if (bloc5) for (k = [0 : 4]) {                                       // 3 plots IZAR (vert) et 2 plots sonde (orange)
+    x = X(10 - 2 * k);
+    color(k < 3 ? "limegreen" : "orange") difference() {
+      b(x - 2.5, x + 2.5, 60.5, 68.3, x2 - 9, x2);
+      translate([x2 - 3, Yb(69), Zc(x)]) rotate([-90, 0, 0]) cylinder(d = 3, h = 5, $fn = 20);
+      axe(x, 64.3, x2 - 9.1, 1.5, 3.2);
+    }
+    color("silver") axe(x, 64.3, x2 - 8.6, 1, 3);
+  }
+  else {
   // sonde DS18B20 (facultatif) : bornier, R3, R4
+  if (!s3) {
   color("orange") b(2.1, 10.3, 60.5, 68.3, x2 - 9, x2);
   color("silver") for (x = [4.46, 7.96]) axe(x, 64.9, x2 - 9.1, 1, 3);
   for (y = [39.5, 54.7]) color("#6ec1e4") translate([x2 - 1.6, Yb(y) - 3.1, Zc(X(1))]) rotate([-90, 0, 0]) cylinder(d = 2.3, h = 6.2, $fn = 20);
+  }
   // bornier à vis IZAR : fils par le bas, vis vers le flanc gauche
   color("limegreen") difference() {
     b(12.3, 20.5, 60.5, 68.3, x2 - 9, x2);
@@ -242,25 +265,25 @@ module carte_detail() {
     axe(x, 64.9, x2 - 8.6, 1.5, 3);
     translate([x2 - 8.7, Yb(64.9) - 1.6, Zc(x) - .4]) cube([.8, 3.2, .8]);
   }
+  }
 }
 module vue() {
-  carte_detail();
-  translate([0, 0, -.01]) mirror([0, 0, 1]) { color("#90a4ae") platine(); color("tomato") loquet_perce(); }
-  if (ouvert) { color("#cfd8dc", .22) corps(); }
-  else { color("#eceff1") corps(); color("#cfd8dc") couvercle(); }
+  translate([0, 0, -eclate]) color("#90a4ae") dos_pose();
+  pose() carte_detail();
+  color("#e8b04a") cale_posee();
+  translate([0, 0, eclate * 1.6]) if (ouvert) color("#cfd8dc", .25) coque(); else color("#eceff1") coque();
 }
 
-if (piece == "corps") corps();
-else if (piece == "couvercle") translate([0, Hb, corps_z + couv]) rotate([180, 0, 0]) couvercle();
-else if (piece == "platine") platine();
-else if (piece == "loquet") loquet_perce();
-else if (piece == "vue") vue();
-else if (piece == "interference") intersection() { union() { corps(); couvercle(); } maquette(); }
-else if (piece == "interf_clip") intersection() { corps(); couvercle(); }
-else if (piece == "interf_insertion") intersection() { corps(); glisse(); }
-else {
-  color("#ddd") corps();
-  maquette();
-  translate([0, 0, 30]) color("#eee", .9) couvercle();
-  translate([0, 0, -18]) mirror([0, 0, 1]) { color("#bbb") platine(); color("tomato") loquet_perce(); }
+if (piece == "coque") translate([0, Hb, prof - P]) rotate([180, 0, 0]) coque();
+else if (piece == "dos") dos();
+else if (piece == "cale") cale();
+else if (piece == "interf_cale") intersection() { pose() maquette(); cale_posee(); }
+else if (piece == "interference") intersection() { union() { coque(); translate([0, 0, -.01]) dos_pose(); } union() { pose() maquette(); cale_posee(); } }
+else if (piece == "interf_insertion") intersection() { coque(); glisse(); }
+else if (piece == "interf_verrou") intersection() {        // verrou au repos et tiré de 3 mm, hors attache du ressort
+  dos_fixe();
+  for (d = [0, -3]) translate([0, d, 0]) intersection() { verrou(); translate([0, -20, -1]) cube([L, yc + (d < 0 ? 1.6 : 31), 30]); }
 }
+else if (piece == "interf_cale2") intersection() { union() { coque(); translate([0, 0, -.01]) dos_pose(); } cale_posee(); }
+else if (piece == "interf_dos") intersection() { coque(); translate([0, 0, -.01]) dos_pose(); }
+else vue();
