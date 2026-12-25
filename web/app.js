@@ -692,14 +692,14 @@ const Dashboard = {
     let head = '<tr><th>Période</th>' + (showDays ? '<th>Jours</th>' : '') + '<th>Total (kWh)</th>';
     if (C.tempo) head += TEMPO.map((t) => `<th>${t.name}</th>`).join('');
     if (C.split) head += `<th>${C.off}</th><th>${C.peak}</th><th>% ${C.off}</th><th>% ${C.peak}</th>`;
-    head += '<th>Eau (m³)</th></tr>';
+    head += `<th>Eau (${showDays ? 'm³' : 'L'})</th></tr>`;
     const body = view.map((r) => {
       const hp = r[2] - r[3];
       const pc = r[2] ? (100 * r[3]) / r[2] : 0;
       let h = `<tr><td>${r[0]}</td>` + (showDays ? `<td>${r[1]}</td>` : '') + `<td>${kwh(r[2])}</td>`;
       if (C.tempo) h += [r[5], r[6], r[7]].map((v) => `<td>${kwh(v)}</td>`).join('');
       if (C.split) h += `<td>${kwh(r[3])}</td><td>${kwh(hp)}</td><td>${r[2] ? pct(pc) : '–'}</td><td>${r[2] ? pct(100 - pc) : '–'}</td>`;
-      return h + `<td>${fmt3.format(r[4] / 1000)}</td></tr>`;
+      return h + `<td>${showDays ? fmt1.format(r[4] / 1000) : fmt0.format(r[4])}</td></tr>`;
     }).join('');
     const cols = 3 + (showDays ? 1 : 0) + (C.tempo ? 3 : 0) + (C.split ? 4 : 0);
     $('totals').innerHTML = head + (body ||

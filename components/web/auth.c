@@ -21,7 +21,7 @@ typedef struct { char token[65]; int64_t expires; } session_t;
 
 static session_t s_sess[MAX_SESSIONS];
 static uint8_t s_salt[16], s_hash[32];
-static bool s_must_change;
+static bool s_default_pw;
 static int s_fails;
 static int64_t s_locked_until;
 static SemaphoreHandle_t s_lock;
@@ -33,7 +33,7 @@ static bool ct_equal(const uint8_t *a, const uint8_t *b, size_t n)
     return d == 0;
 }
 
-static esp_err_t store(const char *pw, bool must_change)
+static esp_err_t store(const char *pw, bool is_default)
 {
     uint8_t salt[16], hash[32];
     esp_fill_random(salt, sizeof salt);
@@ -43,13 +43,13 @@ static esp_err_t store(const char *pw, bool must_change)
     if (err != ESP_OK) return err;
     nvs_set_blob(h, "salt", salt, sizeof salt);
     nvs_set_blob(h, "hash", hash, sizeof hash);
-    nvs_set_u8(h, "mustchg", must_change);
+    nvs_set_u8(h, "mustchg", is_default);
     err = nvs_commit(h);
     nvs_close(h);
     if (err == ESP_OK) {
         memcpy(s_salt, salt, sizeof salt);
         memcpy(s_hash, hash, sizeof hash);
-        s_must_change = must_change;
+        s_default_pw = is_default;
     }
     return err;
 }
@@ -66,11 +66,11 @@ esp_err_t auth_init(void)
         nvs_get_u8(h, "mustchg", &mc);
         nvs_close(h);
         if (ok) {
-            s_must_change = mc;
+            s_default_pw = mc;
             return ESP_OK;
         }
     }
-    ESP_LOGW(TAG, "no admin password set: default is \"" DEFAULT_PASSWORD "\" (change required)");
+    ESP_LOGW(TAG, "no admin password set: default is \"" DEFAULT_PASSWORD "\" (change it in the settings)");
     return store(DEFAULT_PASSWORD, true);
 }
 
@@ -144,7 +144,7 @@ bool auth_check_token(const char *token)
     return ok;
 }
 
-bool auth_must_change(void) { return s_must_change; }
+bool auth_default_password(void) { return s_default_pw; }
 
 esp_err_t auth_set_password(const char *pw, const char *keep_token)
 {

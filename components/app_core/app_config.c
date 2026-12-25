@@ -21,7 +21,7 @@ static int s_nlisteners;
 void app_config_defaults(app_config_t *c)
 {
     memset(c, 0, sizeof(*c));
-    strcpy(c->hostname, "linky-eau");
+    strcpy(c->hostname, "esphome");
     c->dhcp = true;
     strcpy(c->ntp_server, "pool.ntp.org");
     strcpy(c->tz, "CET-1CEST,M3.5.0,M10.5.0/3");

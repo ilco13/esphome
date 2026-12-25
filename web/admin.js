@@ -92,11 +92,8 @@ const Admin = {
     if (!s.logged_in) {
       $('f_login').classList.remove('hidden');
       $('pw').focus();
-    } else if (s.must_change) {
-      $('must_change').classList.remove('hidden');
-      $('f_pass').classList.remove('hidden');
     } else {
-      $('must_change').classList.add('hidden');
+      $('pwwarn').classList.toggle('show', !!s.default_password);   /* a reminder, never an obligation */
       $('pass_slot').append($('f_pass'));
       $('f_pass').classList.remove('hidden');
       this.enter();
@@ -124,7 +121,7 @@ const Admin = {
       const r = await postJSON('/api/login', {password: $('pw').value});
       $('pw').value = '';
       this.msg('m_login', '');
-      this.route({logged_in: true, must_change: r.must_change});
+      this.route({logged_in: true, default_password: r.default_password});
     } catch (e) {
       this.msg('m_login', e.status === 429 ? 'Trop de tentatives, réessayez dans 30 s' : 'Mot de passe incorrect', false);
     }
@@ -136,7 +133,7 @@ const Admin = {
       await postJSON('/api/admin/password', {old: $('pw_old').value, new: $('pw_new').value});
       ['pw_old', 'pw_new', 'pw_new2'].forEach((id) => $(id).value = '');
       this.msg('m_pass', 'Mot de passe changé', true);
-      this.route({logged_in: true, must_change: false});
+      this.route({logged_in: true, default_password: false});
     } catch (e) {
       this.msg('m_pass', e.message === 'current password is wrong' ? 'Mot de passe actuel incorrect' : e.message, false);
     }

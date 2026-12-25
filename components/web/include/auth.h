@@ -10,7 +10,7 @@ typedef enum { AUTH_OK, AUTH_BAD, AUTH_LOCKED } auth_result_t;
 auth_result_t auth_login(const char *password, char *token, int *retry_after_s);
 void auth_logout(const char *token);
 bool auth_check_token(const char *token);      /* also refreshes the 30 min timeout */
-bool auth_must_change(void);
+bool auth_default_password(void);              /* still the factory password: the UI shows a reminder */
 /* Closes every session except keep_token (may be NULL). */
 esp_err_t auth_set_password(const char *new_password, const char *keep_token);
 bool auth_verify_password(const char *password);

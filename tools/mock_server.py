@@ -206,7 +206,7 @@ S = {
     "leak": [], "tamper": False, "tic_lost": False, "tri": False, "contrat": "hchp", "standard": False, "prod": False, "temp": 7.4,
 }
 CONFIG = {
-    "hostname": "linky-eau", "dhcp": True, "ip": "", "netmask": "", "gateway": "", "dns": "",
+    "hostname": "esphome", "dhcp": True, "ip": "", "netmask": "", "gateway": "", "dns": "",
     "ntp_server": "pool.ntp.org", "tz": "CET-1CEST,M3.5.0,M10.5.0/3",
     "mqtt_enabled": True, "mqtt_uri": "mqtt://192.168.1.10:1883", "mqtt_user": "jeedom",
     "mqtt_pass_set": True, "mqtt_base": "esphome", "mqtt_client_id": "esphome", "mqtt_interval_s": 10,
@@ -219,7 +219,7 @@ CONFIG = {
 }
 SD = {"state": "no_fs", "total": 31_914_983_424, "used": 0, "exported": [0, 0, 0], "busy": False}
 CPU = {"core0": [], "core1": []}
-AUTH = {"password": "admin", "must_change": True, "sessions": set()}
+AUTH = {"password": "admin", "default_password": True, "sessions": set()}
 WATER_LOG = [{"ts": int(time.time()) - 40 * 86400, "old_l": 0, "new_l": 405_120}]
 
 
@@ -454,12 +454,9 @@ class Handler(BaseHTTPRequestHandler):
                 return True
         return False
 
-    def guard(self, allow_must_change=False):
+    def guard(self):
         if not self.session_ok():
             self.send(401, {"error": "login required"})
-            return False
-        if AUTH["must_change"] and not allow_must_change:
-            self.send(403, {"error": "password change required"})
             return False
         return True
 
@@ -479,11 +476,11 @@ class Handler(BaseHTTPRequestHandler):
         if p == "/api/history":
             return self.history(q)
         if p == "/api/session":
-            return self.send(200, {"logged_in": self.session_ok(), "must_change": AUTH["must_change"]})
+            return self.send(200, {"logged_in": self.session_ok(), "default_password": AUTH["default_password"]})
         if p == "/mock" and "autologin" in q:      # dev only: skip the login form
             tok = os.urandom(32).hex()
             AUTH["sessions"].add(tok)
-            AUTH["must_change"] = False
+            AUTH["default_password"] = False
             if q.get("setup") == "1":
                 CONFIG["setup_done"] = True
             return self.send(302, b"", "text/plain", {"Location": q.get("to", "/admin.html"),
@@ -569,19 +566,19 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(401, {"error": "wrong password"})
             tok = os.urandom(32).hex()
             AUTH["sessions"].add(tok)
-            return self.send(200, {"ok": True, "must_change": AUTH["must_change"]},
+            return self.send(200, {"ok": True, "default_password": AUTH["default_password"]},
                              headers={"Set-Cookie": f"sid={tok}; Path=/; HttpOnly; SameSite=Strict; Max-Age=1800"})
         if p == "/api/logout":
             return self.send(200, {"ok": True}, headers={"Set-Cookie": "sid=; Path=/; Max-Age=0"})
         if p == "/api/admin/password":
-            if not self.guard(True):
+            if not self.guard():
                 return
             b = self.body_json() or {}
             if b.get("old") != AUTH["password"]:
                 return self.send(403, {"error": "current password is wrong"})
             if len(b.get("new", "")) < 8:
                 return self.send(400, {"error": "8 to 64 characters"})
-            AUTH["password"], AUTH["must_change"] = b["new"], False
+            AUTH["password"], AUTH["default_password"] = b["new"], False
             return self.send(200, {"ok": True})
         if not self.guard():
             return

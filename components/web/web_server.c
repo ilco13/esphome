@@ -247,14 +247,10 @@ static cJSON *read_json_max(httpd_req_t *req, size_t max)
 static cJSON *read_json(httpd_req_t *req) { return read_json_max(req, 4096); }
 
 /* Admin guard: valid session, and password already changed (except for allowed endpoints). */
-static bool guard(httpd_req_t *req, bool allow_must_change)
+static bool guard(httpd_req_t *req)
 {
     if (!auth_request_ok(req)) {
         send_error(req, "401 Unauthorized", "login required");
-        return false;
-    }
-    if (auth_must_change() && !allow_must_change) {
-        send_error(req, "403 Forbidden", "password change required");
         return false;
     }
     return true;
@@ -374,7 +370,7 @@ static esp_err_t h_login(httpd_req_t *req)
     httpd_resp_set_hdr(req, "Set-Cookie", cookie);
     cJSON *res = cJSON_CreateObject();
     cJSON_AddBoolToObject(res, "ok", true);
-    cJSON_AddBoolToObject(res, "must_change", auth_must_change());
+    cJSON_AddBoolToObject(res, "default_password", auth_default_password());
     return send_json(req, res);
 }
 
@@ -391,7 +387,7 @@ static esp_err_t h_session(httpd_req_t *req)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddBoolToObject(o, "logged_in", auth_request_ok(req));
-    cJSON_AddBoolToObject(o, "must_change", auth_must_change());
+    cJSON_AddBoolToObject(o, "default_password", auth_default_password());
     return send_json(req, o);
 }
 
@@ -399,7 +395,7 @@ static esp_err_t h_session(httpd_req_t *req)
 
 static esp_err_t h_password(httpd_req_t *req)
 {
-    if (!guard(req, true)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = read_json(req);
     cJSON *old = o ? cJSON_GetObjectItem(o, "old") : NULL;
     cJSON *nw = o ? cJSON_GetObjectItem(o, "new") : NULL;
@@ -416,7 +412,7 @@ static esp_err_t h_password(httpd_req_t *req)
 
 static esp_err_t h_config_get(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     app_config_t c;
     app_config_get(&c);
     char *s = app_config_to_json(&c, false);
@@ -429,7 +425,7 @@ static esp_err_t h_config_get(httpd_req_t *req)
 
 static esp_err_t h_config_post(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = read_json(req);
     if (!o) return send_error(req, "400 Bad Request", "invalid JSON");
     /* an empty mqtt_pass means "unchanged" */
@@ -456,7 +452,7 @@ static esp_err_t h_config_post(httpd_req_t *req)
 
 static esp_err_t h_water_index(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = read_json(req);
     cJSON *m3 = o ? cJSON_GetObjectItem(o, "m3") : NULL;
     cJSON *l = o ? cJSON_GetObjectItem(o, "liters") : NULL;
@@ -486,7 +482,7 @@ static esp_err_t h_water_index(httpd_req_t *req)
 
 static esp_err_t h_water_log(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     water_correction_t log[WATER_LOG_MAX];
     int n = water_store_get_log(log, WATER_LOG_MAX);
     cJSON *a = cJSON_CreateArray();
@@ -502,7 +498,7 @@ static esp_err_t h_water_log(httpd_req_t *req)
 
 static esp_err_t h_leak_ack(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     water_meter_ack_leak();
     return send_ok(req);
 }
@@ -521,7 +517,7 @@ static void schedule_reboot(void)
 
 static esp_err_t h_reboot(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     send_ok(req);
     schedule_reboot();
     return ESP_OK;
@@ -529,7 +525,7 @@ static esp_err_t h_reboot(httpd_req_t *req)
 
 static esp_err_t h_ota(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     allow_long_transfer(req);
     const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
     if (!part) return send_error(req, "500 Internal Server Error", "no OTA partition");
@@ -592,7 +588,7 @@ static esp_err_t h_ota(httpd_req_t *req)
 
 static esp_err_t h_diag(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = cJSON_CreateObject();
     const esp_app_desc_t *app = esp_app_get_description();
     cJSON_AddStringToObject(o, "version", app->version);
@@ -691,13 +687,13 @@ static esp_err_t h_diag(httpd_req_t *req)
 
 static esp_err_t h_system(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     return send_json(req, sysinfo_json());
 }
 
 static esp_err_t h_sd_format(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = read_json(req);
     cJSON *c = o ? cJSON_GetObjectItem(o, "confirm") : NULL;
     bool ok = cJSON_IsString(c) && strcmp(c->valuestring, "FORMATER") == 0;
@@ -710,7 +706,7 @@ static esp_err_t h_sd_format(httpd_req_t *req)
 
 static esp_err_t h_sd_remount(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     history_sd_remount();
     return send_ok(req);
 }
@@ -720,7 +716,7 @@ static esp_err_t h_sd_remount(httpd_req_t *req)
 
 static esp_err_t h_anomalies(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     char q[32] = "", v[4];
     httpd_req_get_url_query_str(req, q, sizeof q);
     if (httpd_query_key_value(q, "rescan", v, sizeof v) == ESP_OK) history_anomalies_scan();
@@ -790,7 +786,7 @@ static double num_of(const cJSON *o, const char *key)
 /* body {t0, t1, kind, res, amount} to correct, or {t0, t1, kind, res, ignore:true} */
 static esp_err_t h_anomaly_fix(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = read_json(req);
     if (!o) return send_error(req, "400 Bad Request", "invalid JSON");
     double t0 = num_of(o, "t0"), t1 = num_of(o, "t1"), amount = num_of(o, "amount");
@@ -808,7 +804,7 @@ static esp_err_t h_anomaly_fix(httpd_req_t *req)
 
 static esp_err_t h_anomaly_undo(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = read_json(req);
     if (!o) return send_error(req, "400 Bad Request", "invalid JSON");
     double t0 = num_of(o, "t0");
@@ -820,7 +816,7 @@ static esp_err_t h_anomaly_undo(httpd_req_t *req)
 
 static esp_err_t h_linky_events_clear(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     history_linky_events_clear();
     return send_ok(req);
 }
@@ -829,7 +825,7 @@ static esp_err_t h_linky_events_clear(httpd_req_t *req)
 
 static esp_err_t h_mqtt_test(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = read_json(req);
     const char *uri = o ? cJSON_GetStringValue(cJSON_GetObjectItem(o, "uri")) : NULL;
     if (!uri || !uri[0]) { cJSON_Delete(o); return send_error(req, "400 Bad Request", "uri missing"); }
@@ -845,7 +841,7 @@ static esp_err_t h_mqtt_test(httpd_req_t *req)
 
 static esp_err_t h_mqtt_ca_get(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     char *pem = mqtt_pub_ca_get();
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "pem", pem ? pem : "");
@@ -855,7 +851,7 @@ static esp_err_t h_mqtt_ca_get(httpd_req_t *req)
 
 static esp_err_t h_mqtt_ca_post(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = read_json_max(req, 8192);
     const char *pem = o ? cJSON_GetStringValue(cJSON_GetObjectItem(o, "pem")) : NULL;
     esp_err_t err = pem ? mqtt_pub_ca_set(pem) : ESP_ERR_INVALID_ARG;
@@ -869,7 +865,7 @@ static esp_err_t h_mqtt_ca_post(httpd_req_t *req)
  * It contains the memory of the tasks: admin only. */
 static esp_err_t h_crash_get(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     allow_long_transfer(req);
     const crash_info_t *c = health_crash();
     char *buf = c->present ? malloc(2048) : NULL;
@@ -888,7 +884,7 @@ static esp_err_t h_crash_get(httpd_req_t *req)
 
 static esp_err_t h_crash_clear(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     return health_crash_clear() == ESP_OK ? send_ok(req) : send_error(req, "500 Internal Server Error", "effacement impossible");
 }
 
@@ -899,7 +895,7 @@ static const char *const RES_NAME[] = {"min", "hour", "day"};
  * information, the water index and its correction log. */
 static esp_err_t h_backup(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "format", "esphome-backup");
     cJSON_AddNumberToObject(o, "version", 1);
@@ -963,7 +959,7 @@ static esp_err_t h_backup(httpd_req_t *req)
  * index itself is not touched (it keeps counting). */
 static esp_err_t h_restore(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     cJSON *o = read_json_max(req, 32 * 1024);
     if (!o) return send_error(req, "400 Bad Request", "invalid JSON");
     const char *fmt = cJSON_GetStringValue(cJSON_GetObjectItem(o, "format"));
@@ -1006,7 +1002,7 @@ static esp_err_t h_restore(httpd_req_t *req)
 
 static esp_err_t h_export(httpd_req_t *req)
 {
-    if (!guard(req, false)) return ESP_OK;
+    if (!guard(req)) return ESP_OK;
     allow_long_transfer(req);
     char q[96] = "", res_s[8] = "hour";
     httpd_req_get_url_query_str(req, q, sizeof q);

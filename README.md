@@ -97,8 +97,8 @@ make -C test/host
 ## First start
 
 1. Wire the board as in [docs/wiring.md](docs/wiring.md) and plug in Ethernet.
-2. Open `http://linky-eau.local/` (or the DHCP address shown in the serial log).
-3. Go to **Réglages**. The first password is `admin`; you must change it before anything else.
+2. Open `http://esphome.local/` (or the DHCP address shown in the serial log).
+3. Go to **Réglages**. The first password is `admin`. You can keep it at first (a banner reminds you), but change it soon: anyone on your network could change the settings or install another firmware.
 4. Under *Compteur d'eau – index*, enter the reading of your water meter (m³ with 3 decimals).
 5. Configure MQTT if you need it ([docs/mqtt.md](docs/mqtt.md)).
 
