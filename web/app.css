@@ -161,6 +161,27 @@ table.cmp td { vertical-align: top; }
 table.cmp th small { font-weight: 400; }
 h2 + .cols { margin-bottom: 4px; }
 
+/* heat maps (habits) */
+.hm-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.hm-head h3 { margin: 6px 0; }
+.hm-head select { width: auto; margin-bottom: 6px; }
+.hm-text { margin: 4px 0 12px; }
+table.hm { table-layout: fixed; border-collapse: separate; border-spacing: 2px; }
+table.hm th, table.hm td { border: 0; padding: 0; text-align: center; font-size: 12px; font-weight: 400; }
+table.hm th:first-child { width: 58px; text-align: left; white-space: nowrap; }
+table.hm thead th { text-align: left; padding-bottom: 2px; white-space: nowrap; }
+table.hm.vals thead th { text-align: center; }
+table.hm td { height: 30px; border-radius: 4px; position: relative; font-weight: 600; cursor: default; }
+table.hm td.none { box-shadow: inset 0 0 0 1px var(--line); }
+table.hm td.mark { outline: 2px solid var(--fg); outline-offset: 1px; z-index: 1; }
+table.hm td.now { outline: 2px dashed var(--fg); outline-offset: 1px; z-index: 1; }
+table.hm td .chip { background: #1d2330; color: #fff; border-radius: 5px; padding: 1px 5px; font-size: 11px; white-space: nowrap; }
+.hm-scale { display: flex; align-items: center; gap: 8px; margin-top: 8px; color: var(--muted); font-size: 12px; }
+.hm-scale i { width: 140px; height: 8px; border-radius: 4px; }
+.hm-tip { position: fixed; pointer-events: none; background: var(--fg); color: var(--bg); padding: 6px 8px; border-radius: 6px;
+          font-size: 12px; z-index: 20; display: none; max-width: 240px; }
+@media (max-width: 640px) { table.hm th:first-child { width: 42px; } table.hm td .chip { display: none; } table.hm.vals td { font-size: 11px; } }
+
 /* first-boot wizard */
 .wizard { max-width: 620px; margin: 24px auto; }
 .wizard .steps { display: flex; gap: 6px; margin-bottom: 18px; }

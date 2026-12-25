@@ -134,8 +134,20 @@ static void test_leak(void)
     CHECK(l.active & LEAK_ABSENCE);
 }
 
+static void test_corrections_since(void)
+{
+    /* newest first, as in the log */
+    const water_correction_t log[] = {{3000, 1541500, 1516500}, {2000, 100, 150}, {0, 5, 900000}, {1000, 10, 100}};
+    CHECK_EQ(water_corrections_since(log, 4, 3001), 0);
+    CHECK_EQ(water_corrections_since(log, 4, 3000), -25000);
+    CHECK_EQ(water_corrections_since(log, 4, 1500), -24950);
+    CHECK_EQ(water_corrections_since(log, 4, 0), -24860);     /* undated entry ignored */
+    CHECK_EQ(water_corrections_since(log, 0, 0), 0);
+}
+
 void run_water_tests(void)
 {
+    RUN(test_corrections_since);
     RUN(test_clean_pulses);
     RUN(test_short_spikes_ignored);
     RUN(test_glitch_inside_pulse);

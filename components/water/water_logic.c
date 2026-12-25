@@ -123,3 +123,12 @@ void leak_ack(leak_det_t *l)
     l->night_liters = 0;
     l->flowing = false;     /* restart the continuous-flow timer */
 }
+
+int64_t water_corrections_since(const water_correction_t *log, int n, int64_t since)
+{
+    int64_t d = 0;
+    for (int i = 0; i < n; i++) {
+        if (log[i].ts > 0 && log[i].ts >= since) d += (int64_t)log[i].new_l - (int64_t)log[i].old_l;
+    }
+    return d;
+}

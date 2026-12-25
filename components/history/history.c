@@ -12,6 +12,7 @@
 #include "freertos/semphr.h"
 #include "meter_state.h"
 #include "app_config.h"
+#include "water_store.h"
 #include "history_sd.h"
 #include "history_fix.h"
 #include "temp_logic.h"
@@ -303,6 +304,11 @@ static uint32_t bucket_start(hist_res_t res, uint32_t t)
     }
 }
 
+static uint32_t bucket_end(hist_res_t res, uint32_t start)
+{
+    return res == HIST_MIN ? start + 60 : res == HIST_HOUR ? start + 3600 : local_day_start(start + 26 * 3600);
+}
+
 static void bucket_open(hist_res_t res, uint32_t start, const meter_state_t *st)
 {
     bucket_t *b = &s_b[res];
@@ -321,6 +327,18 @@ static void bucket_open(hist_res_t res, uint32_t start, const meter_state_t *st)
     if (rg->have_last && (rg->last.flags & HIST_F_WATER)) {
         b->water_ok = true;
         b->water0 = rg->last.water_index_l;
+        /* After a reboot, the index may have been corrected since that record:
+         * shift the start value too, or the correction would count as consumption
+         * (or wipe out what was consumed before it). */
+        static bool s_opened[HIST_RING_COUNT];
+        if (!s_opened[res]) {
+            water_correction_t log[WATER_LOG_MAX];
+            int n = water_store_get_log(log, WATER_LOG_MAX);
+            int64_t d = water_corrections_since(log, n, bucket_end(res, rg->last.ts));
+            if (d < 0 && (uint64_t)-d > b->water0) b->water_ok = false;
+            else b->water0 += (uint64_t)d;
+        }
+        s_opened[res] = true;
     }
     if (st->tic_valid) {
         uint64_t tot = tic_total_wh(&st->tic);

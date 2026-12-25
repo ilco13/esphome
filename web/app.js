@@ -322,6 +322,189 @@ function byMonth(d) {
 
 const SPAN = {min: 48 * 3600, hour: 30 * 86400, day: 365 * 86400};
 
+/* ------------------------------------------------------------------ habits (heat maps) */
+const WDAYS = ['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'];
+const median = (a) => { const s = [...a].sort((x, y) => x - y), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const rgb = (hex) => { const h = hex.length === 4 ? hex.replace(/[0-9a-f]/gi, '$&$&') : hex; return [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); };
+function luminance(c) {
+  const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+const Habits = {
+  kind: 'l',            /* l = water, wh = electricity */
+  hours: null,
+  days: null,
+  KIND: {
+    l: {css: '--water', slot: (v) => fmt0.format(v) + ' L', day: (v) => fmt0.format(v) + ' L', cell: (v) => fmt0.format(v), small: 5},
+    wh: {css: '--elec', slot: (v) => fmt2.format(v / 1000) + ' kWh', day: (v) => fmt1.format(v / 1000) + ' kWh', cell: (v) => fmt1.format(v / 1000), small: 50},
+  },
+
+  start() {
+    document.querySelectorAll('#hb_kind button').forEach((b) => b.onclick = () => {
+      document.querySelectorAll('#hb_kind button').forEach((x) => x.classList.toggle('active', x === b));
+      this.kind = b.dataset.k;
+      this.render();
+    });
+    $('hb_span').onchange = $('hb_years').onchange = () => this.render();
+    window.addEventListener('themechange', () => this.render());
+    /* one tooltip for all the cells: mouse, or tap on a phone */
+    const tip = document.createElement('div');
+    tip.className = 'hm-tip';
+    document.body.append(tip);
+    const show = (e) => {
+      const td = e.target.closest && e.target.closest('table.hm td');
+      if (!td || !td.dataset.tip) { tip.style.display = 'none'; return; }
+      tip.textContent = td.dataset.tip;
+      tip.style.display = 'block';
+      const r = td.getBoundingClientRect();
+      tip.style.left = Math.max(4, Math.min(innerWidth - tip.offsetWidth - 4, r.left + r.width / 2 - tip.offsetWidth / 2)) + 'px';
+      tip.style.top = (r.top > tip.offsetHeight + 10 ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + 'px';
+    };
+    document.addEventListener('pointerover', show);
+    document.addEventListener('scroll', () => { tip.style.display = 'none'; }, {passive: true});
+  },
+
+  /* [{t, v}] where the value is known. The first Linky record is dropped: it only covers part of its interval. */
+  points(d) {
+    const out = [];
+    if (!d) return out;
+    for (let i = 0; i < d.n; i++) {
+      if (this.kind === 'l' ? d.f[i] & 2 : d.f[i] & 1 || d.wh[i] > 0) out.push({t: d.t[i], v: d[this.kind][i]});
+    }
+    if (this.kind === 'wh') out.shift();
+    return out;
+  },
+
+  /* sequential scale: the card colour towards the colour of the quantity */
+  scale(lo, hi) {
+    const a = rgb(cssVar('--card')), b = rgb(cssVar(this.KIND[this.kind].css));
+    const at = (x) => a.map((v, i) => Math.round(v + (b[i] - v) * (0.08 + 0.92 * x)));
+    const css = (c) => `rgb(${c.join(',')})`;
+    return {
+      style: (v) => {
+        const c = at(hi > lo ? Math.min(1, Math.max(0, (v - lo) / (hi - lo))) : 0.5), l = luminance(c) + 0.05;
+        return `background:${css(c)};color:${1.05 / l > l / (luminance([29, 35, 48]) + 0.05) ? '#fff' : '#1d2330'}`;
+      },
+      legend: (from, to) => `<div class="hm-scale"><span>${from}</span><i style="background:linear-gradient(90deg,${css(at(0))},${css(at(1))})"></i><span>${to}</span></div>`,
+    };
+  },
+
+  delta(v, ref) {
+    const p = (100 * (v - ref)) / ref;
+    if (Math.abs(p) < 10) return {same: true, chip: '='};
+    return {chip: `${p > 0 ? '▲ +' : '▼ −'}${fmt0.format(Math.abs(p))} %`, cls: p > 0 ? 'up' : 'down'};
+  },
+
+  /* "12 L, soit 5 L de moins (▼ −30 %) que d'habitude (17 L)" */
+  versus(v, ref, fmt) {
+    const K = this.KIND[this.kind];
+    if (this.kind === 'l') ref = Math.round(ref);        /* the three figures must add up */
+    if (ref < K.small) return `<b>${fmt(v)}</b> (d'habitude ${fmt(ref)})`;
+    const d = this.delta(v, ref);
+    if (d.same) return `<b>${fmt(v)}</b>, comme d'habitude (${fmt(ref)})`;
+    return `<b>${fmt(v)}</b>, soit <b>${fmt(Math.abs(v - ref))} de ${v > ref ? 'plus' : 'moins'}</b> (<span class="delta ${d.cls}">${d.chip}</span>) que d'habitude (${fmt(ref)})`;
+  },
+
+  render() {
+    if (this.hours) this.renderWeek();
+    if (this.days) this.renderYear();
+  },
+
+  renderWeek() {
+    const K = this.KIND[this.kind], now = Date.now() / 1000;
+    const from = now - Number($('hb_span').value) * 86400;
+    const slots = new Map();             /* one entry per 2 h slice of each date */
+    this.points(this.hours).forEach((p) => {
+      if (p.t < from || p.t + 3600 > now) return;
+      const d = new Date(p.t * 1000), s = d.getHours() >> 1;
+      const key = new Date(d.getFullYear(), d.getMonth(), d.getDate(), s * 2).getTime();
+      const r = slots.get(key) || {v: 0, n: 0, s, w: (d.getDay() + 6) % 7};
+      r.v += p.v;
+      r.n++;
+      slots.set(key, r);
+    });
+    /* the last finished slice is shown apart: it is not part of its own usual value */
+    const e = new Date();
+    const lastKey = new Date(e.getFullYear(), e.getMonth(), e.getDate(), (e.getHours() >> 1) * 2 - 2).getTime();
+    const last = slots.get(lastKey);
+    const acc = WDAYS.map(() => Array.from({length: 12}, () => []));     /* [weekday][slice]: one value per date */
+    let any = 0;
+    slots.forEach((r, k) => { if (r.n >= 2 && k !== lastKey) { acc[r.w][r.s].push(r.v); any++; } });
+    if (!any) { $('hb_week').innerHTML = '<p class="sub">Disponible après quelques heures de mesure.</p>'; return; }
+    /* median: one exceptional day (pool, watering) is not a habit */
+    const usual = acc.map((row) => row.map((c) => (c.length ? median(c) : null)));
+    const hi = Math.max(...usual.flat()), sc = this.scale(0, hi);
+    let text = '', chip = '';
+    if (last && last.n >= 2) {
+      const n = acc[last.w][last.s].length, u = usual[last.w][last.s];
+      text = `<p class="hm-text">Dernière tranche, ${WDAYS[last.w]} de ${last.s * 2} h à ${last.s * 2 + 2} h : ` +
+        (n >= 3 ? this.versus(last.v, u, K.slot) : `<b>${K.slot(last.v)}</b>`) + '.</p>';
+      if (n >= 3 && u >= K.small) chip = `<span class="chip">${this.delta(last.v, this.kind === 'l' ? Math.round(u) : u).chip}</span>`;
+    }
+    const head = '<thead><tr><th></th>' + Array.from({length: 6}, (_, i) => `<th colspan="2" scope="col">${i * 4} h</th>`).join('') + '</tr></thead>';
+    $('hb_week').innerHTML = text + '<table class="hm">' + head + '<tbody>' + usual.map((row, w) => `<tr><th scope="row">${cap(WDAYS[w].slice(0, 3))}</th>` + row.map((v, s) => {
+      const mark = last && last.n >= 2 && last.w === w && last.s === s;
+      const t = `${cap(WDAYS[w])}, ${s * 2} h – ${s * 2 + 2} h : ` + (v === null ? 'pas de mesure' : `${K.slot(v)} d'habitude (${acc[w][s].length} mesure${acc[w][s].length > 1 ? 's' : ''})`);
+      return `<td class="${v === null ? 'none' : ''}${mark ? ' mark' : ''}" style="${v === null ? '' : sc.style(v)}" data-tip="${t}" aria-label="${t}">${mark ? chip : ''}</td>`;
+    }).join('') + '</tr>').join('') + '</tbody></table>' + sc.legend('0', `${K.slot(hi)} par tranche de 2 h`);
+  },
+
+  renderYear() {
+    const K = this.KIND[this.kind], now = new Date(), recent = $('hb_years').value === '1';
+    const M = now.getMonth(), Y = now.getFullYear();
+    const from = recent ? new Date(Y, M - 11, 1).getTime() / 1000 : 0;
+    const today0 = new Date(Y, M, now.getDate()).getTime() / 1000;
+    const months = Array.from({length: 12}, (_, i) => (recent ? (M + 1 + i) % 12 : i));
+    const acc = Array.from({length: 12}, () => WDAYS.map(() => ({v: 0, n: 0})));     /* [month][weekday] */
+    let total = 0;
+    this.points(this.days).forEach((p) => {
+      if (p.t < from || p.t >= today0) return;
+      const d = new Date(p.t * 1000), c = acc[d.getMonth()][(d.getDay() + 6) % 7];
+      c.v += p.v;
+      c.n++;
+      total++;
+    });
+    if (!total) { $('hb_year').innerHTML = '<p class="sub">Disponible après la première journée complète.</p>'; return; }
+    const mean = (c) => c.v / c.n;
+    let best = null, lo = Infinity;
+    months.forEach((m) => acc[m].forEach((c, w) => {
+      if (!c.n) return;
+      lo = Math.min(lo, mean(c));
+      if (!best || mean(c) > best.v) best = {v: mean(c), m, w, n: c.n};
+    }));
+    const sc = this.scale(lo, best.v);
+    const mname = (m, o) => new Date(2024, m, 1).toLocaleDateString('fr-FR', {month: o});
+    let text = `Sur ${fmt0.format(total)} jours mesurés, on consomme le plus le <b>${WDAYS[best.w]}</b> en <b>${mname(best.m, 'long')}</b> : ${K.day(best.v)} par jour en moyenne (${best.n} jour${best.n > 1 ? 's' : ''}).`;
+
+    /* today so far, against the same weekday at the same time over the last 90 days */
+    const tw = (now.getDay() + 6) % 7, H = now.getHours(), sums = new Map();
+    this.points(this.hours).forEach((p) => {
+      const d = new Date(p.t * 1000);
+      if (p.t < today0 - 91 * 86400 || (d.getDay() + 6) % 7 !== tw || d.getHours() >= H) return;
+      const k = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 1000, r = sums.get(k) || {v: 0, n: 0};
+      r.v += p.v;
+      r.n++;
+      sums.set(k, r);
+    });
+    const cur = sums.get(today0);
+    sums.delete(today0);
+    const past = [...sums.values()].filter((r) => r.n >= H - 3);
+    if (H > 0 && cur && cur.n >= H - 3) {
+      const ref = past.length ? median(past.map((r) => r.v)) : 0;
+      text += `<br><b>Aujourd'hui</b> jusqu'à ${H} h : ` + (past.length >= 3 ? this.versus(cur.v, ref, K.day) + ` le ${WDAYS[tw]} à la même heure.` : `<b>${K.day(cur.v)}</b>.`);
+    }
+    $('hb_year').innerHTML = `<p class="hm-text">${text}</p>` + '<table class="hm vals"><thead><tr><th></th>' +
+      WDAYS.map((w) => `<th scope="col">${cap(w.slice(0, 3))}</th>`).join('') + '</tr></thead><tbody>' +
+      months.filter((m) => recent || acc[m].some((c) => c.n)).map((m) => `<tr><th scope="row">${cap(mname(m, 'short'))}</th>` + acc[m].map((c, w) => {
+        const t = `${cap(WDAYS[w])} en ${mname(m, 'long')}${recent ? ' ' + (m > M ? Y - 1 : Y) : ''} : ` + (c.n ? `${K.day(mean(c))} par jour (${c.n} jour${c.n > 1 ? 's' : ''})` : 'pas de mesure');
+        const cls = (c.n ? '' : 'none ') + (m === best.m && w === best.w ? 'mark' : m === M && w === tw ? 'now' : '');
+        return `<td class="${cls}" style="${c.n ? sc.style(mean(c)) : ''}" data-tip="${t}" aria-label="${t}">${c.n ? K.cell(mean(c)) : ''}</td>`;
+      }).join('') + '</tr>').join('') + '</tbody></table>' + sc.legend(K.day(lo), `${K.day(best.v)} par jour`);
+  },
+};
+
 /* ------------------------------------------------------------------ dashboard */
 const Dashboard = {
   res: 'min',
@@ -355,6 +538,7 @@ const Dashboard = {
       this.page = 0;
       this.renderTotals();
     });
+    Habits.start();
     api('/api/live').then((d) => this.render(d)).catch(() => {});
     this.connect();
     this.loadHistory();
@@ -576,6 +760,8 @@ const Dashboard = {
     if (!this.contrat && TARIFF_NUM[this.daily.tariff]) this.setContrat(TARIFF_NUM[this.daily.tariff]);
     this.renderTotals();
     this.renderCompare();
+    Habits.days = this.daily;
+    Habits.render();
   },
 
   /* this month / last month / this year against the same days one year earlier */
@@ -617,9 +803,13 @@ const Dashboard = {
   async loadStandby() {
     const now = Math.floor(Date.now() / 1000);
     let d;
-    try { d = await api(`/api/history?res=hour&from=${now - 31 * 86400}&to=${now + 1}`); } catch (e) { return; }
+    /* all the hours one request can return (4000): the heat maps use them too */
+    try { d = await api(`/api/history?res=hour&from=${now - 166 * 86400}&to=${now + 1}`); } catch (e) { return; }
+    Habits.hours = d;
+    Habits.render();
     const nights = new Map();             /* key: date of the night (morning) */
     d.t.forEach((t, i) => {
+      if (t < now - 31 * 86400) return;
       const dt = new Date(t * 1000), h = dt.getHours();
       if (h < 1 || h >= 5) return;
       const k = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime() / 1000;

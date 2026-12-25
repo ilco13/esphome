@@ -96,6 +96,22 @@
     </div>
   </div>
 
+  <h2>Habitudes</h2>
+  <div class="tabs" id="hb_kind">
+    <button data-k="l" class="active">Eau</button>
+    <button data-k="wh">Électricité</button>
+  </div>
+  <div class="card">
+    <div class="hm-head"><h3>À quelle heure de la semaine ? <span class="tip" tabindex="0" data-tip="Consommation habituelle de chaque tranche de 2 heures, selon le jour de la semaine. C'est la valeur médiane : une journée exceptionnelle (piscine, arrosage) ne la fausse pas. Plus la case est colorée, plus on consomme. La case entourée est la dernière tranche terminée, comparée au même créneau d'habitude.">i</span></h3>
+      <select id="hb_span" aria-label="Période"><option value="30">30 derniers jours</option><option value="90" selected>90 derniers jours</option><option value="166">5 derniers mois</option></select></div>
+    <div id="hb_week">–</div>
+  </div>
+  <div class="card" style="margin-top:12px">
+    <div class="hm-head"><h3>Quel jour de quel mois ? <span class="tip" tabindex="0" data-tip="Consommation moyenne d'une journée complète, selon le mois et le jour de la semaine. Cadre plein : la plus forte. Cadre pointillé : aujourd'hui.">i</span></h3>
+      <select id="hb_years" aria-label="Période"><option value="1" selected>12 derniers mois</option><option value="0">Toutes les années</option></select></div>
+    <div id="hb_year">–</div>
+  </div>
+
   <h2>Comparaisons</h2>
   <div class="cols">
     <div class="card">

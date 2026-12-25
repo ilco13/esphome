@@ -6,14 +6,9 @@
 #include <stdint.h>
 #include <time.h>
 #include "esp_err.h"
+#include "water_logic.h"     /* water_correction_t */
 
 #define WATER_LOG_MAX 16
-
-typedef struct {
-    int64_t ts;          /* unix time (0 if the clock was not set) */
-    uint64_t old_l;
-    uint64_t new_l;
-} water_correction_t;
 
 esp_err_t water_store_init(void);
 esp_err_t water_store_load(uint64_t *index_l);       /* ESP_ERR_NOT_FOUND on first boot */

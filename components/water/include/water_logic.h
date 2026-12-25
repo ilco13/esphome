@@ -83,6 +83,15 @@ void leak_tick(leak_det_t *l, uint32_t now_s, bool flowing, int local_hour);
 void leak_ack(leak_det_t *l);
 bool hour_in_window(int hour, uint8_t start, uint8_t end);
 
+/* Manual correction of the index, as kept in the log. */
+typedef struct {
+    int64_t ts;          /* unix time (0 if the clock was not set) */
+    uint64_t old_l;
+    uint64_t new_l;
+} water_correction_t;
+/* Litres added to the index by the corrections made at or after `since`. */
+int64_t water_corrections_since(const water_correction_t *log, int n, int64_t since);
+
 #ifdef __cplusplus
 }
 #endif
