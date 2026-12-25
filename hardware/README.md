@@ -170,7 +170,7 @@ plaques v1 et v2 conviennent toutes les deux, sans modification. Seul le firmwar
 
 ## Impression
 
-PETG, ASA ou ABS (chaleur du tableau), couche 0,2 mm, 3 périmètres. Les STL sont déjà orientés et **aucune pièce ne demande de
+Imprimé et essayé en **ABS** ; l'ASA ou le PETG devraient convenir aussi (chaleur du tableau). Couche 0,2 mm, 3 périmètres. Les STL sont déjà orientés et **aucune pièce ne demande de
 support**. Boîtier au format disjoncteur : 54 mm (3 modules) × 93,7 mm, 37,5 mm du rail à l'épaulement, nez de 54 × 44,6 mm qui
 traverse le plastron. Ni vis ni colle.
 
