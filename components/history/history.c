@@ -15,6 +15,7 @@
 #include "water_store.h"
 #include "history_sd.h"
 #include "history_fix.h"
+#include "history_resume.h"
 #include "temp_logic.h"
 
 static const char *TAG = "history";
@@ -271,6 +272,7 @@ typedef struct {
     uint64_t linky0, offpeak0, water0;
     bool tempo_ok;
     uint64_t tempo0[3];
+    uint64_t tempo_prev[3];     /* counted in this bucket before a reboot */
     uint64_t papp_sum;
     uint32_t papp_n;
     uint16_t papp_max, iinst_max;
@@ -309,7 +311,27 @@ static uint32_t bucket_end(hist_res_t res, uint32_t start)
     return res == HIST_MIN ? start + 60 : res == HIST_HOUR ? start + 3600 : local_day_start(start + 26 * 3600);
 }
 
-static void bucket_open(hist_res_t res, uint32_t start, const meter_state_t *st)
+/* What this bucket already contained before a reboot: hours of the day, then
+ * the minutes that no hour record covers yet. */
+static void bucket_resume(hist_res_t res, uint32_t start, uint32_t now, hist_resume_t *s)
+{
+    memset(s, 0, sizeof *s);
+    if (res == HIST_MIN || now <= start) return;
+    const int max = 256;
+    hist_rec_t *recs = heap_caps_malloc(max * sizeof(hist_rec_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!recs) return;
+    uint32_t from = start;
+    if (res == HIST_DAY) {
+        int n = query_raw(HIST_HOUR, start, now, recs, max);
+        for (int i = 0; i < n; i++) hist_resume_add(s, &recs[i], 3600);
+        if (n) from = recs[n - 1].ts + 3600;
+    }
+    int n = query_raw(HIST_MIN, from, now, recs, max);
+    for (int i = 0; i < n; i++) hist_resume_add(s, &recs[i], 60);
+    free(recs);
+}
+
+static void bucket_open(hist_res_t res, uint32_t start, const meter_state_t *st, const hist_resume_t *resume)
 {
     bucket_t *b = &s_b[res];
     const ring_t *rg = &s_ring[res];
@@ -339,6 +361,32 @@ static void bucket_open(hist_res_t res, uint32_t start, const meter_state_t *st)
             else b->water0 += (uint64_t)d;
         }
         s_opened[res] = true;
+    }
+    if (resume && resume->n) {
+        if (!b->linky_ok && resume->linky_ok) {
+            b->linky_ok = true;
+            b->linky0 = resume->linky0;
+            b->offpeak0 = resume->offpeak0;
+        }
+        if (!b->water_ok && resume->water_ok) {
+            water_correction_t log[WATER_LOG_MAX];
+            int64_t d = water_corrections_since(log, water_store_get_log(log, WATER_LOG_MAX), resume->water_end);
+            if (d >= 0 || (uint64_t)-d <= resume->water0) {
+                b->water_ok = true;
+                b->water0 = resume->water0 + (uint64_t)d;
+            }
+        }
+        memcpy(b->tempo_prev, resume->tempo_wh, sizeof b->tempo_prev);
+        b->papp_sum = resume->papp_sum;
+        b->papp_n = resume->papp_n;
+        b->papp_max = resume->papp_max;
+        b->iinst_max = resume->iinst_max;
+        b->linky_gap = resume->linky_gap;
+        int t10;
+        if (temp_unpack(resume->temp_min, &t10)) {
+            b->temp_ok = true;
+            b->temp_min = (float)t10 / 10.0f;
+        }
     }
     if (st->tic_valid) {
         uint64_t tot = tic_total_wh(&st->tic);
@@ -371,7 +419,7 @@ static void bucket_values(const bucket_t *b, const meter_state_t *st, hist_rec_t
         uint64_t tw[3];
         if (b->tempo_ok && meter_tic_tempo_wh(&st->tic, tw)) {
             for (int c = 0; c < 3; c++) {
-                uint64_t d = tw[c] >= b->tempo0[c] ? (tw[c] - b->tempo0[c] + 5) / 10 : 0;
+                uint64_t d = ((tw[c] >= b->tempo0[c] ? tw[c] - b->tempo0[c] : 0) + b->tempo_prev[c] + 5) / 10;
                 r->tempo_daw[c] = d > 0xFFFF ? 0xFFFF : (uint16_t)d;
             }
         }
@@ -550,13 +598,15 @@ static void history_task(void *arg)
             uint32_t bs = bucket_start((hist_res_t)res, now);
             bucket_t *b = &s_b[res];
             if (!b->active) {
+                hist_resume_t resume;
+                bucket_resume((hist_res_t)res, bs, now, &resume);
                 xSemaphoreTake(s_tot_lock, portMAX_DELAY);
-                bucket_open((hist_res_t)res, bs, &st);
+                bucket_open((hist_res_t)res, bs, &st, &resume);
                 xSemaphoreGive(s_tot_lock);
             } else if (bs != b->start) {
                 close_bucket((hist_res_t)res, &st, &cfg);
                 xSemaphoreTake(s_tot_lock, portMAX_DELAY);
-                bucket_open((hist_res_t)res, bs, &st);
+                bucket_open((hist_res_t)res, bs, &st, NULL);
                 xSemaphoreGive(s_tot_lock);
                 if (res == HIST_DAY) recompute_closed_totals(now);
             }

@@ -12,3 +12,4 @@ void run_water_tests(void);
 void run_sha_tests(void);
 void run_temp_tests(void);
 void run_guard_tests(void);
+void run_resume_tests(void);

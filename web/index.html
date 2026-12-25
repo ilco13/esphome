@@ -23,116 +23,167 @@
   <button id="theme" class="iconbtn" title="Thème"></button>
   <a href="/admin">Réglages&nbsp;⚙</a>
 </header>
+<div id="top">
+  <!-- always visible: the essentials of both meters -->
+  <div class="live">
+    <a href="#electricite" class="elec">
+      <span class="lab">Électricité <span id="o_per" class="pill off"></span></span>
+      <span class="figs"><span><b id="papp">–</b> VA</span><span><b id="l_today">–</b> kWh<small> aujourd'hui</small><small class="s"> auj.</small></span></span></a>
+    <a href="#eau" class="water">
+      <span class="lab">Eau <span id="o_flow" class="pill off"></span></span>
+      <span class="figs"><span><b id="w_flow">–</b> L/min</span><span><b id="w_today">–</b> L<small> aujourd'hui</small><small class="s"> auj.</small></span></span></a>
+  </div>
+  <!-- data-v: tabs in which the block is shown (Dashboard.show) -->
+  <nav class="atabs" id="views">
+    <a href="#" data-view="jour">Résumé</a>
+    <a href="#electricite" data-view="electricite">Électricité</a>
+    <a href="#eau" data-view="eau">Eau</a>
+    <a href="#bilans" data-view="bilans">Bilans</a>
+  </nav>
+</div>
 <main>
   <div id="alarm" class="banner"></div>
   <div id="ticwarn" class="banner warn">Linky : aucune trame reçue (vérifiez le câble TIC)</div>
   <div id="frostwarn" class="banner warn"></div>
   <a id="anomwarn" class="banner warn" href="/admin.html#donnees" style="text-decoration:none"></a>
 
-  <h2>Électricité <span id="contrat" class="pill off" style="vertical-align:2px"></span></h2>
-  <div class="grid">
-    <div class="card tile elec"><div class="label">Puissance apparente</div>
-      <div class="value"><span id="papp">–</span><span class="unit">VA</span></div>
-      <div class="sub" id="iinst">–</div></div>
-    <div class="card tile elec"><div class="label">Période tarifaire</div>
-      <div class="value" id="ptec">–</div>
-      <div class="sub" id="ptec_sub">–</div></div>
-    <div class="card tile elec"><div class="label">Aujourd'hui</div>
-      <div class="value"><span id="l_today">–</span><span class="unit">kWh</span></div>
-      <div class="sub" id="l_today_split"></div></div>
-    <div class="card tile elec"><div class="label">Ce mois</div>
-      <div class="value"><span id="l_month">–</span><span class="unit">kWh</span></div>
-      <div class="sub" id="l_month_split"></div></div>
-    <div class="card tile elec"><div class="label">Cette année</div>
-      <div class="value"><span id="l_year">–</span><span class="unit">kWh</span></div>
-      <div class="sub" id="l_year_split"></div></div>
-    <div class="card tile elec hidden" id="prod_tile"><div class="label">Production injectée</div>
-      <div class="value"><span id="prod_va">–</span><span class="unit">VA</span></div>
-      <div class="sub" id="prod_sub">–</div></div>
-    <div class="card tile elec"><div class="label">Index</div>
-      <div class="sub" id="indexes">–</div></div>
-  </div>
-  <div class="card" id="split_card" style="margin-top:12px">
-    <div class="label" style="margin-bottom:6px" id="split_title">Répartition</div>
-    <div id="split_rows"></div>
-  </div>
-
-  <h2>Eau</h2>
-  <div class="grid">
-    <div class="card tile water"><div class="label">Index compteur</div>
-      <div class="value"><span id="w_index">–</span><span class="unit">m³</span></div>
-      <div class="sub" id="w_last">–</div></div>
-    <div class="card tile water"><div class="label">Débit</div>
-      <div class="value"><span id="w_flow">–</span><span class="unit">L/min</span></div></div>
-    <div class="card tile water"><div class="label">Aujourd'hui</div>
-      <div class="value"><span id="w_today">–</span><span class="unit">L</span></div></div>
-    <div class="card tile water"><div class="label">Ce mois</div>
-      <div class="value"><span id="w_month">–</span><span class="unit">m³</span></div>
-      <div class="sub" id="w_year">–</div></div>
-    <div class="card tile water hidden" id="temp_tile"><div class="label">Température du tuyau</div>
-      <div class="value"><span id="temp">–</span><span class="unit">°C</span></div>
-      <div class="sub" id="temp_sub"></div></div>
-  </div>
-
-  <h2>Historique</h2>
-  <div class="tabs" id="tabs">
-    <button data-r="min" class="active">48 heures</button>
-    <button data-r="hour">30 jours</button>
-    <button data-r="day">12 mois</button>
-    <button data-r="all">Tout</button>
-    <span style="flex:1"></span>
-    <button id="h_prev" title="Période précédente">◀</button>
-    <span id="h_range" class="sub" style="align-self:center;min-width:12em;text-align:center"></span>
-    <button id="h_next" title="Période suivante">▶</button>
-  </div>
-  <div class="card">
-    <div class="chart-title" id="t_elec"></div>
-    <div class="chart" id="c_elec"></div>
-    <div class="chart-title" id="t_water"></div>
-    <div class="chart" id="c_water"></div>
-    <div id="temp_chart" class="hidden">
-      <div class="chart-title" id="t_temp"></div>
-      <div class="chart" id="c_temp" style="height:170px"></div>
+  <!-- ================================================= overview -->
+  <div class="cols" data-v="jour">
+    <div class="card over elec">
+      <h3>Électricité</h3>
+      <p class="over-text" id="o_lcmp"></p>
+      <div class="kpis">
+        <div><span>Ce mois</span><b id="o_lmonth">–</b></div>
+        <div><span>Cette année</span><b id="o_lyear">–</b></div>
+      </div>
+      <div class="chart-title">Puissance, 48 dernières heures (VA)</div>
+      <div class="chart mini" id="c_oelec"></div>
+      <a class="more" href="#electricite">Historique et habitudes →</a>
+    </div>
+    <div class="card over water">
+      <h3>Eau</h3>
+      <p class="over-text" id="o_wcmp"></p>
+      <div class="kpis">
+        <div><span>Ce mois</span><b id="o_wmonth">–</b></div>
+        <div><span>Cette année</span><b id="o_wyear">–</b></div>
+      </div>
+      <div class="chart-title">Consommation, 48 dernières heures (L/h)</div>
+      <div class="chart mini" id="c_owater"></div>
+      <a class="more" href="#eau">Historique et habitudes →</a>
     </div>
   </div>
 
-  <h2>Habitudes</h2>
-  <div class="tabs" id="hb_kind">
-    <button data-k="l" class="active">Eau</button>
-    <button data-k="wh">Électricité</button>
-  </div>
-  <div class="card">
-    <div class="hm-head"><h3>À quelle heure de la semaine ? <span class="tip" tabindex="0" data-tip="Consommation habituelle de chaque tranche de 2 heures, selon le jour de la semaine. C'est la valeur médiane : une journée exceptionnelle (piscine, arrosage) ne la fausse pas. Plus la case est colorée, plus on consomme. La case entourée est la dernière tranche terminée, comparée au même créneau d'habitude.">i</span></h3>
-      <select id="hb_span" aria-label="Période"><option value="30">30 derniers jours</option><option value="90" selected>90 derniers jours</option><option value="166">5 derniers mois</option></select></div>
-    <div id="hb_week">–</div>
-  </div>
-  <div class="card" style="margin-top:12px">
-    <div class="hm-head"><h3>Quel jour de quel mois ? <span class="tip" tabindex="0" data-tip="Consommation moyenne d'une journée complète, selon le mois et le jour de la semaine. Cadre plein : la plus forte. Cadre pointillé : aujourd'hui.">i</span></h3>
-      <select id="hb_years" aria-label="Période"><option value="1" selected>12 derniers mois</option><option value="0">Toutes les années</option></select></div>
-    <div id="hb_year">–</div>
+  <!-- ================================================= electricity -->
+  <div data-v="electricite">
+    <div class="grid fit">
+      <div class="card tile elec"><div class="label">Intensité</div>
+        <div class="value"><span id="iinst">–</span><span class="unit">A</span></div>
+        <div class="sub" id="isousc">–</div></div>
+      <div class="card tile elec"><div class="label">Période tarifaire</div>
+        <div class="value" id="ptec">–</div>
+        <div class="sub" id="ptec_sub">–</div></div>
+      <div class="card tile elec"><div class="label">Ce mois</div>
+        <div class="value"><span id="l_month">–</span><span class="unit">kWh</span></div></div>
+      <div class="card tile elec"><div class="label">Cette année</div>
+        <div class="value"><span id="l_year">–</span><span class="unit">kWh</span></div></div>
+      <div class="card tile elec hidden" id="prod_tile"><div class="label">Production injectée</div>
+        <div class="value"><span id="prod_va">–</span><span class="unit">VA</span></div>
+        <div class="sub" id="prod_sub">–</div></div>
+    </div>
+    <div class="cols" style="margin-top:12px">
+      <div class="card" id="split_card">
+        <h3 id="split_title">Répartition</h3>
+        <div id="split_rows"></div>
+      </div>
+      <div class="card"><h3>Index du compteur</h3><div id="indexes">–</div></div>
+    </div>
   </div>
 
-  <h2>Comparaisons</h2>
-  <div class="cols">
+  <!-- ================================================= water -->
+  <div data-v="eau">
+    <div class="grid fit">
+      <div class="card tile water"><div class="label">Ce mois</div>
+        <div class="value"><span id="w_month">–</span><span class="unit">m³</span></div></div>
+      <div class="card tile water"><div class="label">Cette année</div>
+        <div class="value"><span id="w_year">–</span><span class="unit">m³</span></div></div>
+      <div class="card tile water"><div class="label">Index compteur</div>
+        <div class="value"><span id="w_index">–</span><span class="unit">m³</span></div>
+        <div class="sub" id="w_last">–</div></div>
+      <div class="card tile water hidden" id="temp_tile"><div class="label">Température du tuyau</div>
+        <div class="value"><span id="temp">–</span><span class="unit">°C</span></div>
+        <div class="sub" id="temp_sub"></div></div>
+    </div>
+  </div>
+
+  <!-- ================================================= common to both: history, habits -->
+  <div data-v="electricite eau">
+    <h2>Historique</h2>
+    <div class="tabs" id="tabs">
+      <button data-r="min" class="active">48 heures</button>
+      <button data-r="hour">30 jours</button>
+      <button data-r="day">12 mois</button>
+      <button data-r="all">Tout</button>
+      <span style="flex:1"></span>
+      <button id="h_prev" title="Période précédente">◀</button>
+      <span id="h_range" class="sub" style="align-self:center;min-width:12em;text-align:center"></span>
+      <button id="h_next" title="Période suivante">▶</button>
+    </div>
+    <div class="card">
+      <div data-v="electricite">
+        <div class="chart-title" id="t_elec"></div>
+        <div class="chart" id="c_elec"></div>
+      </div>
+      <div data-v="eau">
+        <div class="chart-title" id="t_water"></div>
+        <div class="chart" id="c_water"></div>
+        <div id="temp_chart" class="hidden">
+          <div class="chart-title" id="t_temp"></div>
+          <div class="chart" id="c_temp" style="height:170px"></div>
+        </div>
+      </div>
+    </div>
+
+    <h2>Habitudes</h2>
+    <div class="stack">
+      <div class="card">
+        <div class="hm-head"><h3>À quelle heure de la semaine ? <span class="tip" tabindex="0" data-tip="Consommation habituelle de chaque tranche de 2 heures, selon le jour de la semaine. C'est la valeur médiane : une journée exceptionnelle (piscine, arrosage) ne la fausse pas. Plus la case est colorée, plus on consomme. La case entourée est la dernière tranche terminée, comparée au même créneau d'habitude.">i</span></h3>
+      <select id="hb_span" aria-label="Période"><option value="30">30 derniers jours</option><option value="90" selected>90 derniers jours</option><option value="166">5 derniers mois</option></select></div>
+        <div id="hb_week">–</div>
+      </div>
+      <div class="card">
+        <div class="hm-head"><h3>Quel jour de quel mois ? <span class="tip" tabindex="0" data-tip="Consommation moyenne d'une journée complète, selon le mois et le jour de la semaine. Cadre plein : la plus forte. Cadre pointillé : aujourd'hui.">i</span></h3>
+      <select id="hb_years" aria-label="Période"><option value="1" selected>12 derniers mois</option><option value="0">Toutes les années</option></select></div>
+        <div id="hb_year">–</div>
+      </div>
+      <div class="card" data-v="electricite">
+        <h3>Consommation de veille <span class="tip" tabindex="0" data-tip="Le « talon » est la puissance minimale consommée chaque nuit (moyenne horaire la plus basse entre 1 h et 5 h) : box, frigo, appareils en veille, VMC… Un talon qui augmente révèle un appareil qui ne s'éteint plus.">i</span></h3>
+        <div id="standby">–</div>
+        <div class="chart-title" id="t_standby"></div>
+        <div class="chart" id="c_standby" style="height:150px"></div>
+      </div>
+      <div class="card" data-v="eau">
+        <h3>Eau la nuit <span class="tip" tabindex="0" data-tip="Eau consommée entre 1 h et 5 h, quand tout le monde dort. Une consommation chaque nuit peut révéler une fuite goutte-à-goutte.">i</span></h3>
+        <div id="night">–</div>
+        <div class="chart-title" id="t_night"></div>
+        <div class="chart" id="c_night" style="height:150px"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================= reports -->
+  <div data-v="bilans">
     <div class="card">
       <h3>Par rapport à l'an dernier <span class="tip" tabindex="0" data-tip="Jours complets uniquement : la période en cours est comparée à exactement la même période un an plus tôt (du 1er du mois à hier, par exemple).">i</span></h3>
       <div id="compare">–</div>
     </div>
-    <div class="card">
-      <h3>Consommation de veille <span class="tip" tabindex="0" data-tip="Le « talon » est la puissance minimale consommée chaque nuit (moyenne horaire la plus basse entre 1 h et 5 h) : box, frigo, appareils en veille, VMC… Un talon qui augmente révèle un appareil qui ne s'éteint plus. Côté eau, une consommation chaque nuit peut révéler une fuite goutte-à-goutte.">i</span></h3>
-      <div id="standby">–</div>
-      <div class="chart-title" id="t_standby"></div>
-      <div class="chart" id="c_standby" style="height:150px"></div>
+    <h2>Relevés</h2>
+    <div class="tabs" id="tabs2">
+      <button data-p="day" class="active">Par jour</button>
+      <button data-p="month">Par mois</button>
+      <button data-p="year">Par an</button>
     </div>
+    <div class="card scroll-x"><table id="totals"></table><div class="pager" id="pager"></div></div>
   </div>
-
-  <h2>Bilans</h2>
-  <div class="tabs" id="tabs2">
-    <button data-p="day" class="active">Par jour</button>
-    <button data-p="month">Par mois</button>
-    <button data-p="year">Par an</button>
-  </div>
-  <div class="card"><table id="totals"></table><div class="pager" id="pager"></div></div>
 </main>
 <script src="/app.js"></script>
 <script>Dashboard.start();</script>
