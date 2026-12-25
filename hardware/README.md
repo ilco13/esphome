@@ -11,9 +11,9 @@ face 2. Le tout tient dans un boîtier rail DIN de 3 modules, à imprimer.
 | `plaque_v2.svg` | **plan v2, plus simple à souder** (nouvelle plaque) ; voir plus bas |
 | `plaque_v2_s3.svg` | la même plaque v2, avec les noms de broches de l’ESP32-S3-ETH |
 | `gen_plaque_v2.py` | source des deux plans v2, avec les mêmes contrôles |
-| `stl/double_face/` | les pièces à imprimer, communes aux deux cartes |
-| `boitier_double_face.scad` | source du boîtier (OpenSCAD), cotes réglables en tête de fichier ; `piece = "vue"` montre la carte dans le boîtier |
-| `vue_3d_*.png` | vues 3D de la carte dans le boîtier |
+| `stl/boitier_lateral/` | les pièces à imprimer, communes aux deux cartes |
+| `boitier_lateral.scad` | source du boîtier (OpenSCAD), cotes réglables en tête de fichier |
+| `vue_3d_*.png` | vues 3D du boîtier et des cartes dedans |
 
 ## Composants
 
@@ -30,7 +30,7 @@ face 2. Le tout tient dans un boîtier rail DIN de 3 modules, à imprimer.
 | R3 | sonde de gel : 2,2 kΩ 1/4 W (tirage) | 1 |
 | R4 | sonde de gel : 100 Ω 1/4 W | 1 |
 | | sonde de gel : DS18B20 étanche, 3 fils | 1 |
-| | vis M3×6 fraisées (boîtier) | 4 |
+| | colliers de câble de 3,5 mm de large au plus (boîtier) | 2 |
 
 Serrez les fils de l'IZAR carte sortie du boîtier : ses vis ne sont plus accessibles ensuite.
 
@@ -59,22 +59,27 @@ Tolérance de 5, 10 ou 20 % indifférente. Puissance : 1/8 W suffit.
 3. Sans la P4 ni le shield, vérifiez au multimètre qu'il n'y a pas de court-circuit entre 3V3 et GND.
 4. **Le shield n'a pas de détrompeur.** Son bornier vert est dirigé vers le haut (côté USB-C). Un shield décalé ou
    retourné peut être détruit : suivez le repère de la broche 1 sur le plan.
-5. Enfichez la carte, le PoE et le shield sur la plaque, puis vissez les câbles Linky et IZAR sur leurs borniers.
-6. Retournez la coque, nez vers le bas, et posez l'ensemble dedans, avec la cale au bout de la plaque ; les câbles se
-   logent dans les encoches :
+5. Enfichez la carte, le PoE et le shield sur la plaque.
+6. Enfilez un collier dans le tunnel en haut du bac et passez le câble du haut par son trou. Vissez les deux câbles sur
+   leurs borniers, carte sortie du boîtier :
 
    | | ESP32-P4-ETH | ESP32-S3-ETH |
    |---|---|---|
    | sens | USB-C en haut | **tête en bas** : Ethernet et USB-C en bas |
-   | cale | au-dessus de la plaque | au-dessous de la plaque |
-   | en haut | USB-C, câble Linky | câble IZAR |
-   | en bas | RJ45, câble IZAR | RJ45, USB-C, câble Linky |
+   | en haut | câble Linky | câble IZAR |
+   | en bas | RJ45, câble IZAR | RJ45, câble Linky |
 
-7. Posez le dos, le bord de la plaque dans sa rainure, et vissez-le (4 vis M3×6 fraisées).
+7. Entrez la carte par le côté ouvert, jusqu'à ce que les crochets la retiennent, puis serrez le collier du haut.
+8. Attachez le câble du bas à l'ancre avec l'autre collier, puis glissez l'ancre par le côté dans son encoche.
+9. Posez le couvercle par le côté, décalé de 10 mm vers la façade, et poussez-le vers le rail jusqu'au clic. Pour
+   l'ouvrir, soulevez la languette du nez à l'ongle et faites-le coulisser dans l'autre sens.
+
+**L'USB-C n'est plus accessible une fois le boîtier fermé** : installez le firmware avant, les mises à jour suivantes se font
+par la page web.
 
 Le Linky (I1, I2, sans polarité) se raccorde au bornier vert du shield. Reliez le blindage du câble IZAR au GND, de ce côté seulement. Laissez celui du câble
 Linky non raccordé et isolé aux deux bouts ; en cas de parasites, reliez-le au GND du bornier IZAR, jamais à I1, I2 ou A.
-Les passages de câble font 7 mm (`d_cable`).
+Les passages sont prévus pour une gaine de 6,1 mm (`d_cable`).
 
 ## Sonde de gel (facultatif)
 
@@ -110,8 +115,7 @@ Activez ensuite la sonde dans Réglages › Eau › Surveillance du gel.
 ## Plan v2 : soudure simplifiée
 
 `plaque_v2.svg` est un tracé refait de zéro, pour une nouvelle plaque. Mêmes composants. Le shield ne bouge pas, les
-deux borniers forment un seul bloc de 5 plots. Les
-trois autres pièces sont communes. Tous les composants sont sur la face 1, sous la P4 sauf C1, et
+deux borniers forment un seul bloc de 5 plots. Le boîtier est le même. Tous les composants sont sur la face 1, sous la P4 sauf C1, et
 il n'y a aucun fil isolé.
 
 Le tracé est prévu pour utiliser les pattes des composants comme fils : pliez-les sur la face 2 en suivant les trous
@@ -166,23 +170,24 @@ plaques v1 et v2 conviennent toutes les deux, sans modification. Seul le firmwar
 
 ## Impression
 
-PETG ou ASA conseillé (chaleur du tableau), couche 0,2 mm, 3 périmètres. Les STL sont déjà orientés. Boîtier au format
-disjoncteur : 54 × 90 mm (3 modules), 37,5 mm du rail à l'épaulement, nez de 54 × 44,6 mm qui traverse le plastron.
+PETG, ASA ou ABS (chaleur du tableau), couche 0,2 mm, 3 périmètres. Les STL sont déjà orientés et **aucune pièce ne demande de
+support**. Boîtier au format disjoncteur : 54 mm (3 modules) × 93,7 mm, 37,5 mm du rail à l'épaulement, nez de 54 × 44,6 mm qui
+traverse le plastron. Ni vis ni colle.
 
-| Pièce | Rôle | Supports |
-|---|---|---|
-| `dos.stl` | fond, crochet de rail et verrou à ressort d'un seul bloc | non |
-| `coque.stl` | boîtier et nez | oui, sous les deux épaulements (face cachée par le plastron) |
-| `cale.stl` | 4,7 mm au bout de la plaque ; une chute de plaque à trous convient | non |
+| Pièce | Rôle |
+|---|---|
+| `bac.stl` | boîtier, crochet de rail et verrou à ressort d'un seul bloc, imprimé couché sur le flanc |
+| `couvercle.stl` | flanc gauche, coulisse dans une rainure et se verrouille au nez |
+| `ancre.stl` | ferme le bas et retient le câble |
+| `essai_rail.stl` | facultatif : la tranche basse du bac, pour essayer le verrou sur le rail avant la grande pièce |
 
-- Imprimez d'abord le dos et essayez-le sur votre rail. Le verrou est imprimé en place : décollez-le en le tirant
-  doucement avec un tournevis dans sa fente. S'il reste soudé, passez `jeu_v` à 0,6.
+- Le verrou est imprimé en place : décollez-le doucement avec un tournevis dans sa fente. S'il reste soudé, augmentez `jeu_v`.
 - Mesurez un disjoncteur en place, disjoncteur général coupé : du rail à sa façade, sans la manette. Le nez est fait
-  pour 65 mm ; sinon, changez `prof` et exportez à nouveau `piece = "coque"`.
+  pour 65 mm ; sinon, changez `prof` et exportez à nouveau le bac et le couvercle.
 - L'arrière du plastron doit être à plus de 38 mm du rail et sa découpe faire au moins 45 mm de haut.
-- Les ouïes à la base du nez évacuent la chaleur derrière le plastron : ne les bouchez pas.
-- **Avant d'imprimer la coque**, tout enfiché, mesurez depuis la plaque : 30,4 mm au plus jusqu'au point le plus haut du
-  PoE (face 1), 16,9 mm au plus jusqu'à celui du shield (face 2). Sinon, ajustez `poe_h` et `shield_h`.
+- **Avant d'imprimer**, tout enfiché, mesurez depuis la plaque : 31 mm au plus jusqu'au point le plus haut du PoE (face 1),
+  17,4 mm au plus jusqu'à celui du shield (face 2).
+- La prise Ethernet de la P4 est environ 7 mm en retrait : vérifiez que vous pouvez atteindre le clip de votre fiche.
 
 ## Sécurité
 
