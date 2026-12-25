@@ -1,5 +1,5 @@
 /*
- * Water meter (Diehl IZAR PULSE, 1 pulse = 1 L by default).
+ * Water meter with a pulse output (1 pulse = 1 L by default).
  *
  *  - gptimer ISR at 1 kHz, in IRAM and cache-safe: samples the pulse and
  *    tamper inputs, runs the integrator debounce and the max-rate check, and

@@ -88,7 +88,7 @@ up without any YAML:
 * electricity: apparent power, Linky total index, today / this month (kWh), current, tariff period,
   one index per tariff period (HC, HP, Tempo colours…), share of off-peak hours, Tempo colour of today
   and tomorrow, voltage (mode standard), injected energy and power (producers);
-* water: index (m³), flow, today / this month (L), leak and IZAR tamper (binary sensors),
+* water: index (m³), flow, today / this month (L), leak and meter alarm (binary sensors),
   pipe temperature and frost risk when the DS18B20 is enabled;
 * connectivity of the Linky (binary sensor). Availability follows `<base>/status`.
 

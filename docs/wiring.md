@@ -23,7 +23,7 @@ other GPIO numbers, so the same wiring works on both:
 | TIC              | 21     | 17     | 18     | 48     |
 | RGB LED          | 20     | 21 (also the LED on the board) | 17 | 47 |
 | Water pulse      | 22     | 16     | 33     | 1      |
-| IZAR alarm       | 23     | 18     | 23     | 18     |
+| Meter alarm      | 23     | 18     | 23     | 18     |
 | Frost sensor     | 23     | 18     | 6      | 41     |
 
 Build the matching variant: `tools/build.sh p4-v1`, `p4-v2`, `s3-v1` or `s3-v2`.
@@ -34,9 +34,10 @@ To avoid loose wires, see [hardware/](../hardware/README.md): carrier board and 
 
 | Signal                         | ESP32-P4 pin (default) | Kconfig            |
 |--------------------------------|------------------------|--------------------|
-| IZAR PULSE pulse output        | **GPIO22**             | `APP_PULSE_GPIO`   |
-| IZAR alarm output (if present) | **GPIO23**             | `APP_TAMPER_GPIO`  |
+| Pulse output                   | **GPIO22**             | `APP_PULSE_GPIO`   |
+| Alarm output (if present)      | **GPIO23**             | `APP_TAMPER_GPIO`  |
 
+Any module with a passive pulse output works, for example a Diehl IZAR PULSE or Itron Cyble.
 See [pulse_input.md](pulse_input.md) for the protection circuit.
 
 ## Frost sensor (optional DS18B20)
@@ -45,9 +46,9 @@ See [pulse_input.md](pulse_input.md) for the protection circuit.
 |----------------|-----------------------------------------------------|-----------------|
 | DATA           | **GPIO23**, with a 2.2 kΩ pull-up to 3V3            | `APP_TEMP_GPIO` |
 | VDD            | 3V3 through 100 Ω                                   |                 |
-| GND            | GND, shared with the IZAR                           |                 |
+| GND            | GND, shared with the meter                          |                 |
 
-It uses the same pin as the IZAR alarm output: enabling the sensor in the settings turns the alarm input off.
+It uses the same pin as the meter alarm output: enabling the sensor in the settings turns the alarm input off.
 Use a genuine waterproof DS18B20 in 3-wire mode, and check its wire colours: a reversed sensor heats up and may
 be destroyed. Then enable it in the settings, tab Eau, "Surveillance du gel".
 

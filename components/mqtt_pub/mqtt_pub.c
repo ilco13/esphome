@@ -163,9 +163,11 @@ static void ha_discovery(const meter_state_t *st)
         {"sensor", "eau_today", "Eau aujourd'hui", "eau", "{{ value_json.today_l }}", "L", "water", "total_increasing", NULL},
         {"sensor", "eau_month", "Eau ce mois", "eau", "{{ value_json.month_l }}", "L", "water", "total_increasing", NULL},
         {"binary_sensor", "fuite", "Fuite d'eau", "eau", "{{ 'ON' if value_json.leak else 'OFF' }}", NULL, "moisture", NULL, NULL},
-        {"binary_sensor", "izar_alarme", "Alarme module IZAR", "eau", "{{ 'ON' if value_json.tamper else 'OFF' }}", NULL, "tamper", NULL, NULL},
+        {"binary_sensor", "eau_alarme", "Alarme compteur d'eau", "eau", "{{ 'ON' if value_json.tamper else 'OFF' }}", NULL, "tamper", NULL, NULL},
     };
     for (size_t i = 0; i < sizeof FIXED / sizeof FIXED[0]; i++) ha_publish(&FIXED[i], on);
+    static const ha_ent_t OLD = {.comp = "binary_sensor", .key = "izar_alarme"};   /* former name of eau_alarme */
+    ha_publish(&OLD, false);
 
     ha_ent_t tmp = {"sensor", "eau_temperature", "Température tuyau d'eau", "eau", "{{ value_json.temp_c }}", "°C", "temperature", "measurement", NULL};
     ha_publish(&tmp, on && s_cfg.temp_enabled);

@@ -274,7 +274,7 @@ const Admin = {
     $('status').innerHTML = [
       st('linky', 'Linky', a.tic_lost ? 'Perdu' : l && l.papp !== undefined ? 'Reçu' : 'En attente', a.tic_lost ? 'bad' : l && l.papp !== undefined ? 'ok' : 'warn',
          l && l.papp !== undefined ? `${fmt0.format(l.papp)} VA · ${l.periode || l.ptec || ''}` : 'aucune trame valide'),
-      st('eau', 'Eau', a.leak ? 'Fuite ?' : a.tamper ? 'Alarme IZAR' : a.frost === 2 ? 'Risque de gel' : a.temp_lost ? 'Sonde muette' : a.frost ? 'Froid' : 'OK',
+      st('eau', 'Eau', a.leak ? 'Fuite ?' : a.tamper ? 'Alarme compteur' : a.frost === 2 ? 'Risque de gel' : a.temp_lost ? 'Sonde muette' : a.frost ? 'Froid' : 'OK',
          a.leak || a.tamper || a.frost === 2 ? 'bad' : a.temp_lost || a.frost ? 'warn' : 'ok',
          `${m3(w.index_l)} m³ · ${fmt1.format(w.flow_lpm || 0)} L/min` + (typeof w.temp_c === 'number' ? ` · ${fmt1.format(w.temp_c)} °C` : '')),
       st('donnees', 'Historique', a.anomalies ? `${a.anomalies} à vérifier` : 'Cohérent', a.anomalies ? 'warn' : 'ok',

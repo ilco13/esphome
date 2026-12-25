@@ -2,7 +2,7 @@
 """Double-sided 10 x 24 perfboard (plated holes).
 
 Face 1: ESP32-P4-ETH on two 1x20 sockets, small parts underneath it.
-Face 2: EthTInfo shield, IZAR terminal and the optional DS18B20 (terminal J5, R3, R4).
+Face 2: EthTInfo shield, water meter terminal and the optional DS18B20 (terminal J5, R3, R4).
 Coordinates are (column, row), always numbered as seen from face 1.
 Rows are drawn with the letters printed on the board, which differ per face:
 row 1 (USB end) is A on face 1 and X on face 2.
@@ -145,7 +145,7 @@ def view(face):
         for q, n in J4.items(): o.append(T(mx(X(q[0])), Y(24) - 2.3, n, 1.4))
         o.append(f'<rect x="{mx(X(3))-1.55}" y="{Y(24)-3.8}" width="8.2" height="7.8" fill="#ffd9a8" opacity=".9" stroke="#e65100" stroke-width=".3"/>')
         for q, n in J5.items(): o.append(T(mx(X(q[0])), Y(24) - 2.3, n, 1.3))
-        o.append(T(mx(X(6)), Y(24) + 3.6, 'IZAR', 1.1) + T(mx(X(2)), Y(24) + 3.6, 'SONDE', 1.1))
+        o.append(T(mx(X(6)), Y(24) + 3.6, 'EAU', 1.1) + T(mx(X(2)), Y(24) + 3.6, 'SONDE', 1.1))
     for w in TEMP_WIRES:                                # highlight: added after the first build
         if w[0] == face: o.append(poly([(mx(X(c)), Y(r)) for c, r in w[3]], '#ffee58', 2.1, 'opacity=".9"'))
     for f, n, ins, p in WIRES:
@@ -155,7 +155,7 @@ def view(face):
     for q in VIAS:
         n = next(w[1] for w in WIRES if q in (w[3][0], w[3][-1]))
         o.append(f'<circle cx="{mx(X(q[0])):.2f}" cy="{Y(q[1]):.2f}" r=".8" fill="#fff" stroke="{COL[n]}" stroke-width=".5"/>')
-    o.append(T(W/2, -5.2, 'FACE 1 : P4 et composants' if face == 1 else 'FACE 2 : Linky et IZAR', 1.9))
+    o.append(T(W/2, -5.2, 'FACE 1 : P4 et composants' if face == 1 else 'FACE 2 : Linky et eau', 1.9))
     if face == 2: o.append(T(W/2, -3, '(plaque retournée : colonnes ET lettres inversées)', 1.2))
     return ''.join(o)
 

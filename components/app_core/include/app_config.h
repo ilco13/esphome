@@ -14,7 +14,7 @@
 extern "C" {
 #endif
 
-#define APP_CONFIG_VERSION 3
+#define APP_CONFIG_VERSION 4
 
 typedef struct {
     /* --- network --- */
@@ -42,7 +42,7 @@ typedef struct {
     uint16_t pulse_min_low_ms;   /* level must be stable this long */
     uint16_t pulse_min_high_ms;
     uint16_t pulse_max_rate_x10; /* max accepted pulses per second x10 (30 = 3.0/s) */
-    uint16_t liters_per_pulse;   /* 1 for IZAR PULSE 1 L */
+    uint16_t liters_per_pulse;   /* 1 for a 1 L/pulse module */
     uint16_t leak_continuous_min;/* 0 = disabled */
     uint8_t  leak_night_start_h; /* night window [start, end) local time */
     uint8_t  leak_night_end_h;
@@ -64,9 +64,13 @@ typedef struct {
     bool temp_enabled;           /* DS18B20 on the water pipe */
     uint16_t frost_warn_x10;     /* tenths of a degree C, >= 0 */
     uint16_t frost_alarm_x10;
+
+    /* --- version 4 --- */
+    uint8_t led_mode;            /* LED_MODE_ALL / ALERTS / OFF */
 } app_config_t;
 
 enum { TIC_MODE_AUTO = 0, TIC_MODE_HISTORIQUE = 1, TIC_MODE_STANDARD = 2 };
+enum { LED_MODE_ALL = 0, LED_MODE_ALERTS = 1, LED_MODE_OFF = 2 };
 
 esp_err_t app_config_init(void);           /* loads or creates defaults */
 void app_config_get(app_config_t *out);

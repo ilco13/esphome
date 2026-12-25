@@ -1,7 +1,7 @@
 # Plaque support et boîtier rail DIN
 
 La P4 et le shield EthTInfo s'enfichent sur une plaque à trous double face de 10 × 24 trous (30,2 × 70,2 × 1,6 mm,
-trous métallisés obligatoires) : la P4 et les petits composants sur la face 1, le shield et le bornier IZAR sur la
+trous métallisés obligatoires) : la P4 et les petits composants sur la face 1, le shield et le bornier du compteur d'eau sur la
 face 2. Le tout tient dans un boîtier rail DIN de 3 modules, à imprimer.
 
 | Fichier | Usage |
@@ -21,7 +21,7 @@ face 2. Le tout tient dans un boîtier rail DIN de 3 modules, à imprimer.
 |---|---|---|
 | J1, J2 | barrette femelle 1×20, pas 2,54, hauteur 8,5 mm (P4) ; 17 points suffisent, depuis la rangée A | 2 |
 | J3 | barrette mâle 2×5, pas 2,54 (shield) | 1 |
-| J4 | bornier à vis 2 pôles, 11 mm de haut au plus, entrée des fils vers le bas (IZAR) | 1 |
+| J4 | bornier à vis 2 pôles, 11 mm de haut au plus, entrée des fils vers le bas (compteur d'eau) | 1 |
 | R1 | 2,2 kΩ 1/4 W (tirage) | 1 |
 | R2 | 1 kΩ 1/4 W | 1 |
 | C1 | céramique 100 nF | 1 |
@@ -32,7 +32,7 @@ face 2. Le tout tient dans un boîtier rail DIN de 3 modules, à imprimer.
 | | sonde de gel : DS18B20 étanche, 3 fils | 1 |
 | | colliers de câble de 3,5 mm de large au plus (boîtier) | 2 |
 
-Serrez les fils de l'IZAR carte sortie du boîtier : ses vis ne sont plus accessibles ensuite.
+Serrez les fils du compteur d'eau carte sortie du boîtier : ses vis ne sont plus accessibles ensuite.
 
 ### Valeurs acceptées
 
@@ -66,8 +66,8 @@ Tolérance de 5, 10 ou 20 % indifférente. Puissance : 1/8 W suffit.
    | | ESP32-P4-ETH | ESP32-S3-ETH |
    |---|---|---|
    | sens | USB-C en haut | **tête en bas** : Ethernet et USB-C en bas |
-   | en haut | câble Linky | câble IZAR |
-   | en bas | RJ45, câble IZAR | RJ45, câble Linky |
+   | en haut | câble Linky | câble du compteur d'eau |
+   | en bas | RJ45, câble du compteur d'eau | RJ45, câble Linky |
 
 7. Entrez la carte par le côté ouvert, jusqu'à ce que les crochets la retiennent, puis serrez le collier du haut.
 8. Attachez le câble du bas à l'ancre avec l'autre collier, puis glissez l'ancre par le côté dans son encoche.
@@ -77,13 +77,13 @@ Tolérance de 5, 10 ou 20 % indifférente. Puissance : 1/8 W suffit.
 **L'USB-C n'est plus accessible une fois le boîtier fermé** : installez le firmware avant, les mises à jour suivantes se font
 par la page web.
 
-Le Linky (I1, I2, sans polarité) se raccorde au bornier vert du shield. Reliez le blindage du câble IZAR au GND, de ce côté seulement. Laissez celui du câble
-Linky non raccordé et isolé aux deux bouts ; en cas de parasites, reliez-le au GND du bornier IZAR, jamais à I1, I2 ou A.
+Le Linky (I1, I2, sans polarité) se raccorde au bornier vert du shield. Reliez le blindage du câble du compteur d'eau au GND, de ce côté seulement. Laissez celui du câble
+Linky non raccordé et isolé aux deux bouts ; en cas de parasites, reliez-le au GND du bornier du compteur d'eau, jamais à I1, I2 ou A.
 Les passages sont prévus pour une gaine de 6,1 mm (`d_cable`).
 
 ## Sonde de gel (facultatif)
 
-Une sonde DS18B20 posée sur le tuyau, à côté du compteur d'eau, surveille le gel. Elle partage le câble de l'IZAR.
+Une sonde DS18B20 posée sur le tuyau, à côté du compteur d'eau, surveille le gel. Elle partage le câble du compteur.
 L'ajout est surligné en jaune sur le plan et se fait sur une plaque déjà montée, P4 et shield retirés.
 Tous les trous sont donnés avec les lettres de la face 2.
 
@@ -101,8 +101,8 @@ court-circuit entre A3, A1, le GND et le 3V3. Entre A1 et le 3V3 on doit lire 10
 
 | Fil du câble | Côté plaque | Côté compteur |
 |---|---|---|
-| 1 | J4 IMP | IZAR, impulsion |
-| 2 | J4 GND | IZAR, commun, et GND de la sonde |
+| 1 | J4 IMP | compteur, impulsion |
+| 2 | J4 GND | compteur, commun, et GND de la sonde |
 | 3 | J5 DATA | sonde, DATA |
 | 4 | J5 3VS | sonde, VDD |
 | blindage | J4 GND | coupé et isolé |
@@ -141,7 +141,7 @@ Différences avec la v1, à ne pas mélanger :
 | firmware | `tools/build.sh p4-v1` ou `s3-v1` | `tools/build.sh p4-v2` ou `s3-v2` |
 
 La v2 demande donc son propre firmware. GPIO23 (P4) ou GPIO18 (S3) reste libre
-pour la sortie alarme de l'IZAR, utilisable en même temps que la sonde.
+pour la sortie alarme du compteur d'eau, utilisable en même temps que la sonde.
 
 J4 (3 plots) et J5 (2 plots) sont des borniers à vis au pas de **5,08 mm** (5,0 mm convient), clipsés ensemble avant la soudure :
 un trou sur deux, de J24 à B24. Le boîtier prévoit 10 mm de haut, 26 mm de large et 5 mm au plus de part et d'autre des
@@ -166,7 +166,7 @@ plaques v1 et v2 conviennent toutes les deux, sans modification. Seul le firmwar
 - Enfichez-la **prise Ethernet vers l'extérieur et en haut**, VBUS en A9 : soudez donc ses barrettes du côté opposé à la
   prise Ethernet. L'USB-C et la carte microSD se retrouvent côté plaque.
 - La prise Ethernet et l'USB-C sortent **en haut**, à côté du câble Linky, et dépassent la plaque d'environ 14 mm.
-- **Dans le boîtier, elle se monte tête en bas** : prise Ethernet et USB-C en bas, IZAR en haut (voir « Montage »).
+- **Dans le boîtier, elle se monte tête en bas** : prise Ethernet et USB-C en bas, compteur d'eau en haut (voir « Montage »).
 
 ## Impression
 
@@ -191,5 +191,5 @@ traverse le plastron. Ni vis ni colle.
 
 ## Sécurité
 
-Le boîtier ne contient que de la très basse tension. Dans le tableau, gardez les câbles Linky, IZAR et Ethernet
+Le boîtier ne contient que de la très basse tension. Dans le tableau, gardez les câbles Linky, eau et Ethernet
 séparés du 230 V, et coupez le disjoncteur général avant d'y intervenir.

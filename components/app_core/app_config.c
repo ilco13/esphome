@@ -52,6 +52,7 @@ void app_config_defaults(app_config_t *c)
     c->temp_enabled = false;
     c->frost_warn_x10 = 30;
     c->frost_alarm_x10 = 10;
+    c->led_mode = LED_MODE_ALL;
 }
 
 typedef struct {
@@ -78,6 +79,7 @@ static size_t version_size(uint32_t v)
     switch (v) {
     case 1: return offsetof(app_config_t, tic_mode);
     case 2: return offsetof(app_config_t, temp_enabled);
+    case 3: return offsetof(app_config_t, led_mode);
     case APP_CONFIG_VERSION: return sizeof(app_config_t);
     default: return 0;
     }
@@ -173,6 +175,7 @@ static const field_t FIELDS[] = {
     J_BOOL(sd_export),
     J_U8(tic_mode), J_BOOL(ha_discovery), J_STR(ha_prefix), J_BOOL(setup_done),
     J_BOOL(temp_enabled), J_U16(frost_warn_x10), J_U16(frost_alarm_x10),
+    J_U8(led_mode),
 };
 
 static bool is_secret(const char *name) { return strcmp(name, "mqtt_pass") == 0; }
@@ -238,6 +241,7 @@ esp_err_t app_config_from_json(app_config_t *c, const char *json)
         if (c->leak_night_start_h > 23 || c->leak_night_end_h > 23) err = ESP_ERR_INVALID_ARG;
         if (c->pulse_min_low_ms < 1 || c->pulse_min_high_ms < 1 || c->liters_per_pulse < 1) err = ESP_ERR_INVALID_ARG;
         if (c->frost_warn_x10 > 200 || c->frost_alarm_x10 > c->frost_warn_x10) err = ESP_ERR_INVALID_ARG;
+        if (c->led_mode > LED_MODE_OFF) err = ESP_ERR_INVALID_ARG;
         if (c->mqtt_interval_s < 1 || c->tic_timeout_s < 2) err = ESP_ERR_INVALID_ARG;
     }
     return err;

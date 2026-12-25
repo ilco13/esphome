@@ -215,7 +215,7 @@ CONFIG = {
     "liters_per_pulse": 1, "leak_continuous_min": 60, "leak_night_start_h": 1, "leak_night_end_h": 5,
     "leak_night_max_l": 20, "absence_mode": False, "tamper_enabled": False, "tamper_active_low": True,
     "sd_export": True, "tic_mode": 0, "ha_discovery": True, "ha_prefix": "homeassistant", "setup_done": False,
-    "temp_enabled": True, "frost_warn_x10": 30, "frost_alarm_x10": 10,
+    "temp_enabled": True, "frost_warn_x10": 30, "frost_alarm_x10": 10, "led_mode": 0,
 }
 SD = {"state": "no_fs", "total": 31_914_983_424, "used": 0, "exported": [0, 0, 0], "busy": False}
 CPU = {"core0": [], "core1": []}

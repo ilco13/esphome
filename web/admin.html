@@ -135,18 +135,18 @@
     </div>
 
     <div class="card wiring">
-      <h3>Branchement du compteur IZAR</h3>
+      <h3>Branchement du compteur d'eau</h3>
       <div class="wiring-body">
         <div>
-          <p>Le module <b>Diehl IZAR PULSE</b> se comporte comme un interrupteur (collecteur ouvert) qui se ferme brièvement à chaque litre. Il se branche entre une entrée GPIO et la masse :</p>
+          <p>Tout compteur équipé d'une <b>sortie impulsion</b> convient, par exemple avec un module Diehl IZAR PULSE ou Itron Cyble. Cette sortie se comporte comme un interrupteur qui se ferme brièvement à chaque impulsion. Elle se branche entre une entrée GPIO et la masse :</p>
           <table class="wire-tab">
-            <tr><th>IZAR PULSE</th><th>Waveshare</th></tr>
+            <tr><th>Compteur</th><th>Waveshare</th></tr>
             <tr><td>sortie impulsion</td><td><b data-pin="pulse">GPIO22</b></td></tr>
             <tr><td>commun / masse de l'impulsion</td><td><b>GND</b></td></tr>
-            <tr><td>sortie alarme (si présente)</td><td><b data-pin="tamper">GPIO23</b> <span class="tip" tabindex="0" data-tip="Fraude ou coupure du câble du module. Ne pas oublier de cocher « Fil d'alarme IZAR : câblé » dans les réglages avancés ci-dessous.">i</span></td></tr>
-            <tr><td>commun de l'alarme</td><td><b>GND</b></td></tr>
+            <tr><td>sortie alarme (si présente)</td><td><b data-pin="tamper">GPIO23</b> <span class="tip" tabindex="0" data-tip="Fraude ou coupure du câble du module. Ne pas oublier de cocher « Fil d'alarme : câblé » dans les réglages avancés ci-dessous.">i</span></td></tr>
+            <tr><td>commun de l'alarme (si présent)</td><td><b>GND</b></td></tr>
           </table>
-          <p>La couleur des fils dépend de la version du module : reportez-vous à sa notice. Si le comptage ne fonctionne pas, inversez les deux fils de l'impulsion, car le module peut être polarisé.</p>
+          <p>La couleur des fils dépend du module : reportez-vous à sa notice. Si le comptage ne fonctionne pas, inversez les deux fils de l'impulsion, car le module peut être polarisé.</p>
           <p class="sub"><b>Câble de 15 m près du 230 V :</b> utilisez du câble blindé à paire torsadée et reliez le blindage au GND <b>côté ESP uniquement</b>. Ajoutez près de la carte une résistance de tirage de 2,2 kΩ entre <span data-pin="pulse">GPIO22</span> et 3V3, ainsi qu'une diode TVS 5 V entre <span data-pin="pulse">GPIO22</span> et GND. Le montage complet, éventuellement avec un optocoupleur, est décrit dans docs/pulse_input.md. Le compteur « impulsions rejetées » de l'aperçu doit rester à 0.</p>
         </div>
         <div class="hdr-map" data-use="eau"></div>
@@ -157,7 +157,7 @@
       <form class="cfg card">
         <h3>Surveillance du gel</h3>
         <p id="temp_state">–</p>
-        <div class="row"><label>Sonde DS18B20 <span class="tip" tabindex="0" data-tip="Sonde de température posée contre le tuyau d'eau. Elle utilise la même entrée que le fil d'alarme IZAR, qui est alors ignoré.">i</span></label>
+        <div class="row"><label>Sonde DS18B20 <span class="tip" tabindex="0" data-tip="Sonde de température posée contre le tuyau d'eau. Elle utilise la même entrée que le fil d'alarme du compteur, qui est alors ignoré.">i</span></label>
           <input type="checkbox" name="temp_enabled"></div>
         <div class="row"><label>Avertir à partir de <span class="tip" tabindex="0" data-tip="Bandeau orange sur le tableau de bord et message MQTT.">i</span></label>
           <div class="unit-in"><input type="number" name="frost_warn" min="0" max="20" step="0.5"><span>°C</span></div></div>
@@ -171,7 +171,7 @@
           <tr><th>DS18B20</th><th>Waveshare</th></tr>
           <tr><td>DATA (souvent jaune)</td><td><b data-pin="temp">GPIO23</b> + résistance de 2,2 kΩ vers 3V3</td></tr>
           <tr><td>VDD (souvent rouge)</td><td><b>3V3</b> à travers 100 Ω</td></tr>
-          <tr><td>GND (souvent noir)</td><td><b>GND</b>, commun avec l'IZAR</td></tr>
+          <tr><td>GND (souvent noir)</td><td><b>GND</b>, commun avec le compteur</td></tr>
         </table>
         <p class="sub">Les couleurs varient selon les fabricants : vérifiez la fiche de la sonde. Une sonde inversée chauffe et peut être détruite. Fixez-la contre le tuyau à l'endroit le plus froid, sous un isolant.</p>
       </div>
@@ -188,16 +188,16 @@
           <input type="number" name="leak_night_end_h" min="0" max="23" style="width:70px"> h, max
           <input type="number" name="leak_night_max_l" min="0" max="10000" style="width:90px"> L</div></div>
       <details><summary>Entrée impulsions (avancé)</summary>
-        <div class="row"><label>Litres par impulsion <span class="tip" tabindex="0" data-tip="1 pour l'IZAR PULSE 1 L.">i</span></label>
+        <div class="row"><label>Litres par impulsion <span class="tip" tabindex="0" data-tip="Poids de l'impulsion, indiqué sur le module ou dans sa notice : 1 pour un module à 1 L par impulsion.">i</span></label>
           <input type="number" name="liters_per_pulse" min="1" max="1000"></div>
-        <div class="row"><label>Active à l'état bas <span class="tip" tabindex="0" data-tip="Coché pour l'IZAR PULSE (collecteur ouvert) et l'optocoupleur recommandé.">i</span></label>
+        <div class="row"><label>Active à l'état bas <span class="tip" tabindex="0" data-tip="Coché pour une sortie qui relie l'entrée à la masse (contact ou collecteur ouvert), directement ou par l'optocoupleur recommandé.">i</span></label>
           <input type="checkbox" name="pulse_active_low"></div>
         <div class="row"><label>Durée min. active / repos <span class="tip" tabindex="0" data-tip="Filtre anti-parasites : une impulsion n'est comptée que si le signal reste stable au moins ce temps. 20 ms convient à 15 m de câble.">i</span></label>
           <div class="unit-in"><input type="number" name="pulse_min_low_ms" min="1" max="1000" style="width:90px"> /
             <input type="number" name="pulse_min_high_ms" min="1" max="1000" style="width:90px"> ms</div></div>
         <div class="row"><label>Fréquence max. <span class="tip" tabindex="0" data-tip="Les impulsions plus rapprochées sont rejetées comme parasites (le compteur ne peut pas débiter plus). 0 = pas de limite.">i</span></label>
           <div class="unit-in"><input type="number" name="pulse_max_rate" min="0" max="50" step="0.1"><span>imp./s</span></div></div>
-        <div class="row"><label>Fil d'alarme IZAR <span class="tip" tabindex="0" data-tip="Si le fil d'alarme (fraude / coupure) du module est câblé sur l'entrée dédiée.">i</span></label>
+        <div class="row"><label>Fil d'alarme <span class="tip" tabindex="0" data-tip="Si le fil d'alarme (fraude / coupure) du module est câblé sur l'entrée dédiée. Tous les modules n'en ont pas.">i</span></label>
           <span><input type="checkbox" name="tamper_enabled"> câblé &nbsp; <input type="checkbox" name="tamper_active_low"> actif à l'état bas</span></div>
       </details>
       <div class="save"><button class="btn primary" disabled>Enregistrer</button><span class="msg"></span></div>
@@ -355,6 +355,13 @@
         <button type="button" class="btn" id="b_wizard">Relancer l'assistant de configuration</button>
       </div>
     </div>
+    <form class="cfg card">
+      <h3>Voyants (LED)</h3>
+      <div class="row"><label>LED d'état <span class="tip" tabindex="0" data-tip="Vert : tout va bien. Éclair bleu : impulsion d'eau. Orange clignotant : Linky ou réseau absent. Rouge clignotant : fuite, gel ou alarme du compteur.">i</span></label>
+        <select name="led_mode" data-num="1"><option value="0">Normale</option><option value="1">Seulement en cas de problème</option><option value="2">Toujours éteinte</option></select></div>
+      <p class="sub">Concerne la LED RGB du shield et, sur la S3, celle de la carte. Les voyants d'alimentation, de la prise Ethernet et de réception TIC du shield ne sont pas commandés par le firmware : ils restent actifs.</p>
+      <div class="save"><button class="btn primary" disabled>Enregistrer</button><span class="msg"></span></div>
+    </form>
     <div id="pass_slot"></div>
     <div class="card">
       <h3>Diagnostic <button class="btn small" id="b_diag" style="float:right">Actualiser</button></h3>

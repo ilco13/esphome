@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Perfboard layout v2, designed from scratch (10 x 24 plated holes, two faces). v1: gen_double_face.py.
 
-The IZAR and the sensor share one 5-way terminal block, 5.08 mm pitch (3 + 2 clipped together), in every other hole:
+The water meter and the sensor share one 5-way terminal block, 5.08 mm pitch (3 + 2 clipped together), in every other hole:
 the printed enclosure is the same for both boards. All small parts are on face 1, under the P4
 except C1, beside it, next to its two header pins.
 Holes are (column, row) as seen from face 1. A plated hole belongs to one net on both faces, and a bare wire
@@ -20,7 +20,7 @@ Y = lambda r: (H - 23 * G) / 2 + (r - 1) * G
 name = lambda f, q: chr(64 + q[0]) + str(q[1])      # columns A-J, rows 1-24; same name on both faces
 COL = {'3V3': '#d32f2f', 'GND': '#222222', 'TIC': '#1565c0', 'LED': '#8e24aa', 'PULSE': '#00897b', 'IMP': '#6d9b1f',
        'DATA': '#ef6c00', '3VS': '#d81b78', 'LINE': '#ef6c00'}
-LABEL = {'3V3': '3V3', 'GND': 'GND', 'TIC': 'TIC', 'LED': 'LED RGB', 'PULSE': 'impulsion filtrée', 'IMP': 'impulsion IZAR',
+LABEL = {'3V3': '3V3', 'GND': 'GND', 'TIC': 'TIC', 'LED': 'LED RGB', 'PULSE': 'impulsion filtrée', 'IMP': 'impulsion eau',
          'DATA': 'sonde DATA', '3VS': 'sonde 3V3'}
 
 RIGHT = 'VBUS VSYS GND EN 3V3 IO20 IO21 GND IO22 IO23 RUN IO26 GND IO27 IO32 IO33 IO46 GND IO47 IO48'.split()
@@ -174,7 +174,7 @@ def view(f):
     else:
         o.append(R(m(X(7)) - 1.27, Y(8) - 1.27, m(X(3)) + 1.27, Y(9) + 1.27, '#777', e='opacity=".28"') + T(m(X(5)), Y(8.5) + .4, 'J3 (shield)', 1.0, '#333'))
         o.append(R(m(X(9.05)), Y(2) - 1.04, m(X(1.7)), Y(9) + 1.4, 'none', '#1565c0', .2, 'stroke-dasharray=".8 .6"') + T(m(X(5)), Y(6) + .2, 'shield EthTInfo par-dessus', 1.0, '#1565c0') + T(m(X(5)), Y(6) + 1.9, 'bornier Linky vers le haut', 1.1, '#1565c0'))
-        for a, b, t in ((10, 6, 'J4 IZAR'), (4, 2, 'J5 SONDE')):
+        for a, b, t in ((10, 6, 'J4 EAU'), (4, 2, 'J5 SONDE')):
             o.append(R(m(X(a)) - 2.54, Y(24) - 4, m(X(b)) + 2.54, Y(24) + 4.4, '#d7ead0' if a == 10 else '#ffe3c2', '#777', .2))
             o.append(T((m(X(a)) + m(X(b))) / 2, Y(24) + 3.6, t, 1.15))
     show = [w for w in RUNS if w[1] == f]
@@ -220,7 +220,7 @@ def view(f):
     for q in no_tin() if f == 2 else ():
         x, y = P(q); o += [f'<circle cx="{x:.2f}" cy="{y:.2f}" r=".8" fill="#fff"/>'] + [L([(x - .5, y - .5 * k), (x + .5, y + .5 * k)], '#c00', .3) for k in (1, -1)]
     o.append(T(W/2, -6.6, f'FACE {f}', 2.6, w=700) + T(W/2, -4.2, f'composants, côté {BOARD}' if f == 1 else 'plaque retournée : shield et borniers', 1.4, '#555', w=400))
-    o.append(T(W/2, -2.6, '▲ USB-C en haut' if BOARD == 'P4' else '▲ RJ45 et USB-C en haut', 1.1, '#777') + T(W/2, H + 4, '▼ RJ45 et câble IZAR en bas' if BOARD == 'P4' else '▼ carte SD et câble IZAR en bas', 1.1, '#777'))
+    o.append(T(W/2, -2.6, '▲ USB-C en haut' if BOARD == 'P4' else '▲ RJ45 et USB-C en haut', 1.1, '#777') + T(W/2, H + 4, '▼ RJ45 et câble eau en bas' if BOARD == 'P4' else '▼ carte SD et câble eau en bas', 1.1, '#777'))
     return ''.join(o)
 
 def table(col):

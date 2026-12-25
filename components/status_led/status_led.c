@@ -1,4 +1,5 @@
 #include "status_led.h"
+#include "app_config.h"
 #include "meter_state.h"
 #include "net_eth.h"
 #include "led_strip.h"
@@ -8,6 +9,9 @@
 
 static const char *TAG = "led";
 static led_strip_handle_t s_strip;
+static volatile uint8_t s_mode;
+
+static void on_config(const app_config_t *c) { s_mode = c->led_mode; }
 
 static void set(uint8_t r, uint8_t g, uint8_t b)
 {
@@ -30,11 +34,15 @@ static void led_task(void *arg)
         if (st.pulses_boot != last_pulses) { last_pulses = st.pulses_boot; pulse_hold = 4; }
 
         bool blink = (tick / 10) % 2;   /* 1 Hz */
-        if (pulse_hold > 0) { pulse_hold--; set(0, 0, 40); }
+        bool pulse = pulse_hold > 0, frame = frame_hold > 0;
+        if (pulse_hold > 0) pulse_hold--;
+        if (frame_hold > 0) frame_hold--;
+        if (s_mode == LED_MODE_OFF) set(0, 0, 0);
+        else if (s_mode == LED_MODE_ALL && pulse) set(0, 0, 40);
         else if (st.leak || st.tamper || st.frost >= 2) set(blink ? 60 : 0, 0, 0);
-        else if (frame_hold > 0) { frame_hold--; set(0, 30, 0); }
+        else if (s_mode == LED_MODE_ALL && frame) set(0, 30, 0);
         else if (st.tic_lost || !net_is_up()) set(blink ? 40 : 0, blink ? 15 : 0, 0);
-        else set(0, 2, 0);              /* all good: dim green */
+        else set(0, s_mode == LED_MODE_ALL ? 2 : 0, 0);     /* all good: dim green, or dark */
     }
 }
 
@@ -56,6 +64,10 @@ esp_err_t status_led_start(void)
         ESP_LOGW(TAG, "LED init failed: %s", esp_err_to_name(err));
         return err;
     }
+    app_config_t cfg;
+    app_config_get(&cfg);
+    on_config(&cfg);
+    app_config_add_listener(on_config);
     xTaskCreatePinnedToCore(led_task, "led", 3072, NULL, 2, NULL, 0);
     return ESP_OK;
 }

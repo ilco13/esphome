@@ -414,7 +414,7 @@ const Dashboard = {
       const why = {continuous: 'débit continu', night: 'consommation nocturne', absence: 'mode absence'};
       msgs.push('Fuite d\'eau suspectée (' + (a.leak_reasons || []).map((r) => why[r] || r).join(', ') + ')');
     }
-    if (a.tamper) msgs.push('Alarme du module IZAR (fraude / câble)');
+    if (a.tamper) msgs.push("Alarme du compteur d'eau (fraude / câble)");
     if (a.frost === 2) msgs.push(`Risque de gel : tuyau d'eau à ${w.temp_c === null || w.temp_c === undefined ? '?' : fmt1.format(w.temp_c)} °C`);
     $('alarm').textContent = msgs.join(' · ');
     $('alarm').classList.toggle('show', msgs.length > 0);

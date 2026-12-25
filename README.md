@@ -3,7 +3,7 @@
 ESP-IDF firmware for a **Waveshare ESP32-P4-ETH** or **ESP32-S3-ETH** (one source tree) that:
 
 * reads the Linky TIC (historique mode, 1200 bd 7E1) through the **EthTInfo** shield;
-* counts water pulses from a **Diehl IZAR PULSE** (1 L/pulse), with noise filtering, flow rate, leak and tamper alarms;
+* counts the pulses of any **water meter with a pulse output** (for example a Diehl IZAR PULSE or Itron Cyble module), with noise filtering, flow rate, leak and tamper alarms;
 * serves a **French web UI**:
   * a public dashboard with live values, charts and history;
   * a password-protected settings page (network, MQTT, water index correction, OTA, diagnostics);
@@ -36,7 +36,7 @@ components/
   web/          HTTP server, auth (PBKDF2-SHA256), API, WebSocket, OTA
   mqtt_pub/     MQTT publisher
   health/       confirms or rolls back updates, image identity (board, perfboard), crash report
-  status_led/   SK6805 LED on the shield
+  status_led/   SK6805 LED on the shield (can be limited to alerts or turned off in the settings)
 web/            UI sources (gzipped and embedded at build time)
 test/host/      host unit tests
 docs/           wiring.md, pulse_input.md, mqtt.md
@@ -62,7 +62,7 @@ wiring described in [docs/wiring.md](docs/wiring.md)). Each variant is built in 
 | Ethernet / microSD | internal MAC + IP101 / SDMMC | W5500 on SPI2 / SPI3 |
 
 Everything else is common code; board differences are limited to `eth_install()` (net_eth), `do_mount()` (history_sd),
-the ring sizes (history) and `main/Kconfig.projbuild`. The S3 version has only been compiled so far, not run on a board.
+the ring sizes (history) and `main/Kconfig.projbuild`. Both boards have been run.
 
 GitHub Actions (`.github/workflows/build.yml`) runs the host tests and builds the four variants on every push; the
 update files (`.bin`) and the matching `.elf` can be downloaded from the run page.

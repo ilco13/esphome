@@ -2,7 +2,7 @@
  * Pipe temperature: one DS18B20 on a 1-Wire bus (RMT driver), read every 10 s.
  * Runs on core 0 at low priority: it never disturbs the metering core.
  *
- * By default it shares GPIO23 with the IZAR alarm input: enabling the sensor
+ * By default it shares GPIO23 with the water meter alarm input: enabling the sensor
  * disables that input (see water_meter.c).
  */
 #include "metering.h"
@@ -46,7 +46,7 @@ static onewire_bus_handle_t bus_open(void)
 static void bus_close(onewire_bus_handle_t bus)
 {
     onewire_bus_del(bus);
-    gpio_reset_pin(CONFIG_APP_TEMP_GPIO);          /* back to an input with pull-up (IZAR alarm) */
+    gpio_reset_pin(CONFIG_APP_TEMP_GPIO);          /* back to an input with pull-up (meter alarm) */
     gpio_set_direction(CONFIG_APP_TEMP_GPIO, GPIO_MODE_INPUT);
 }
 

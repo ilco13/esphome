@@ -37,7 +37,7 @@ menu "Linky / Eau - App pins"
         default 33 if APP_PLAQUE_V2
         default 22
     config APP_TAMPER_GPIO
-        int "IZAR alarm / tamper input GPIO, -1 = none"
+        int "Water meter alarm / tamper input GPIO, -1 = none"
         default 18 if IDF_TARGET_ESP32S3
         default 23
     config APP_TEMP_GPIO
@@ -47,7 +47,7 @@ menu "Linky / Eau - App pins"
         default 6 if APP_PLAQUE_V2
         default 23
         help
-            May be the same as the IZAR alarm input: enabling the sensor in the
+            May be the same as the water meter alarm input: enabling the sensor in the
             settings then disables that input.
     config APP_RESET_BUTTON_GPIO
         int "Factory reset button GPIO (BOOT button), held 10 s, -1 = none"
